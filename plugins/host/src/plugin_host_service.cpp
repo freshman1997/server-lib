@@ -13,69 +13,65 @@
 #include "plugin_resource_guard.h"
 #include "plugin_service_catalog.h"
 #include "plugin_service_registry_adapter.h"
-#include "registry.h"
 #include "lua_plugin_module.h"
 #include "ts_plugin_module.h"
 #include "plugin/plugin_events.h"
 #include "plugin/plugin_manager.h"
 #include "plugin/plugin_state.h"
-#include "nlohmann/json.hpp"
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <utility>
-#include <iostream>
 
 namespace yuan::app
 {
 
-    plugin::HostEventBus *PluginHostService::event_bus_ptr() const
+    plugin::HostEventBus * PluginHostService::event_bus_ptr() const
     {
         return yuan::base::owner_ptr(event_bus_);
     }
 
-    plugin::HostLogger *PluginHostService::logger_ptr() const
+    plugin::HostLogger * PluginHostService::logger_ptr() const
     {
         return yuan::base::owner_ptr(logger_);
     }
 
-    plugin::HostServiceCatalog *PluginHostService::service_catalog_ptr() const
+    plugin::HostServiceCatalog * PluginHostService::service_catalog_ptr() const
     {
         return yuan::base::owner_ptr(service_catalog_);
     }
 
-    plugin::HostScheduler *PluginHostService::scheduler_ptr() const
+    plugin::HostScheduler * PluginHostService::scheduler_ptr() const
     {
         return yuan::base::owner_ptr(scheduler_);
     }
 
-    plugin::HostServiceRegistry *PluginHostService::service_registry_ptr() const
+    plugin::HostServiceRegistry * PluginHostService::service_registry_ptr() const
     {
         return yuan::base::owner_ptr(service_registry_);
     }
 
-    plugin::HostPermissionGuard *PluginHostService::permission_guard_ptr() const
+    plugin::HostPermissionGuard * PluginHostService::permission_guard_ptr() const
     {
         return yuan::base::owner_ptr(permission_guard_);
     }
 
-    plugin::HostResourceGuard *PluginHostService::resource_guard_ptr() const
+    plugin::HostResourceGuard * PluginHostService::resource_guard_ptr() const
     {
         return yuan::base::owner_ptr(resource_guard_);
     }
 
-    plugin::HostHttpInterceptor *PluginHostService::http_interceptor_ptr() const
+    plugin::HostHttpInterceptor * PluginHostService::http_interceptor_ptr() const
     {
         return yuan::base::owner_ptr(http_interceptor_);
     }
 
-    plugin::HostNetworkRuntime *PluginHostService::network_runtime_ptr() const
+    plugin::HostNetworkRuntime * PluginHostService::network_runtime_ptr() const
     {
         return yuan::base::owner_ptr(network_runtime_);
     }
 
-    plugin::PluginManager &PluginHostService::plugin_manager() const
+    plugin::PluginManager & PluginHostService::plugin_manager() const
     {
         if (!plugin_manager_) {
             plugin_manager_ = std::make_unique<plugin::PluginManager>();
@@ -83,22 +79,22 @@ namespace yuan::app
         return *plugin_manager_;
     }
 
-    PluginServiceRegistryAdapter *PluginHostService::service_registry_adapter() const
+    PluginServiceRegistryAdapter * PluginHostService::service_registry_adapter() const
     {
         return static_cast<PluginServiceRegistryAdapter *>(service_registry_ptr());
     }
 
-    PluginPermissionGuard *PluginHostService::permission_guard_adapter() const
+    PluginPermissionGuard * PluginHostService::permission_guard_adapter() const
     {
         return static_cast<PluginPermissionGuard *>(permission_guard_ptr());
     }
 
-    PluginHttpInterceptor *PluginHostService::http_interceptor_adapter() const
+    PluginHttpInterceptor * PluginHostService::http_interceptor_adapter() const
     {
         return static_cast<PluginHttpInterceptor *>(http_interceptor_ptr());
     }
 
-    PluginHostScheduler *PluginHostService::host_scheduler_adapter() const
+    PluginHostScheduler * PluginHostService::host_scheduler_adapter() const
     {
         return static_cast<PluginHostScheduler *>(scheduler_ptr());
     }
@@ -125,26 +121,20 @@ namespace yuan::app
                 event.run_mode = plugin::PluginRunMode::unknown;
                 break;
             }
+
             event.worker_threads = context.worker_threads;
-            event.runtime_worker_count = context.runtime_worker_count == 0
-                ? context.worker_threads
-                : context.runtime_worker_count;
+            event.runtime_worker_count = context.runtime_worker_count == 0 ? context.worker_threads : context.runtime_worker_count;
             event.worker_index = context.worker_index;
             event.is_worker_process = context.is_worker_process;
             event.active_service_name = context.active_service_name;
             event.service_index = context.service_index;
             event.service_instance_index = context.service_instance_index;
-            event.service_instance_count = context.service_instance_count == 0
-                ? 1
-                : context.service_instance_count;
+            event.service_instance_count = context.service_instance_count == 0 ? 1 : context.service_instance_count;
             event.listener_reuse_port = context.listener_reuse_port;
             return event;
         }
 
-        plugin::PluginLoadFailedEvent make_plugin_load_failed_event(
-            const RuntimeContext &context,
-            const std::string &plugin_name,
-            std::string reason)
+        plugin::PluginLoadFailedEvent make_plugin_load_failed_event(const RuntimeContext &context, const std::string &plugin_name, std::string reason)
         {
             plugin::PluginLoadFailedEvent event;
             static_cast<plugin::PluginEvent &>(event) = make_plugin_event_impl(context, plugin_name);
@@ -161,17 +151,13 @@ namespace yuan::app
         context.plugin_root_path = plugin_path_;
         context.run_mode = to_plugin_run_mode(runtime_context_.run_mode);
         context.worker_threads = runtime_context_.worker_threads;
-        context.runtime_worker_count = runtime_context_.runtime_worker_count == 0
-            ? runtime_context_.worker_threads
-            : runtime_context_.runtime_worker_count;
+        context.runtime_worker_count = runtime_context_.runtime_worker_count == 0 ? runtime_context_.worker_threads : runtime_context_.runtime_worker_count;
         context.worker_index = runtime_context_.worker_index;
         context.is_worker_process = runtime_context_.is_worker_process;
         context.active_service_name = runtime_context_.active_service_name;
         context.service_index = runtime_context_.service_index;
         context.service_instance_index = runtime_context_.service_instance_index;
-        context.service_instance_count = runtime_context_.service_instance_count == 0
-            ? 1
-            : runtime_context_.service_instance_count;
+        context.service_instance_count = runtime_context_.service_instance_count == 0 ? 1 : runtime_context_.service_instance_count;
         context.listener_reuse_port = runtime_context_.listener_reuse_port;
         context.event_bus = event_bus_ptr();
         context.logger = logger_ptr();
@@ -205,13 +191,11 @@ namespace yuan::app
         return raw;
     }
 
-    PluginHostService::PluginHostService(const std::string & plugin_path)
-        : plugin_path_(plugin_path)
+    PluginHostService::PluginHostService(const std::string & plugin_path) : plugin_path_(plugin_path)
     {
     }
 
-    PluginHostService::PluginHostService(const std::string & plugin_path, const std::vector<std::string> & plugins)
-        : plugin_path_(plugin_path), plugin_names_(plugins)
+    PluginHostService::PluginHostService(const std::string & plugin_path, const std::vector<std::string> & plugins) : plugin_path_(plugin_path), plugin_names_(plugins)
     {
     }
 
@@ -255,40 +239,37 @@ namespace yuan::app
         auto &pluginManager = plugin_manager();
         auto &lcm = pluginManager.lifecycle_manager();
 
-        lcm.call_guard().set_fault_handler([this](const plugin::FaultEvent &event) {
-        LOG_ERROR("plugin '{}' fault in '{}': {}",
-                  event.plugin_name, event.call_site, event.error_message);
+        lcm.call_guard().set_fault_handler([this](const plugin::FaultEvent &event) 
+        {
+            LOG_ERROR("plugin '{}' fault in '{}': {}", event.plugin_name, event.call_site, event.error_message);
 
-        if (runtime_context_.event_bus) {
-            plugin::PluginFaultEvent fault_event;
-            static_cast<plugin::PluginEvent &>(fault_event) = make_plugin_event(event.plugin_name);
-            fault_event.fault_message = event.error_message;
-            fault_event.call_site = event.call_site;
-            runtime_context_.event_bus->publish(plugin::events::plugin_faulted, fault_event);
-        }
+            if (runtime_context_.event_bus) {
+                plugin::PluginFaultEvent fault_event;
+                static_cast<plugin::PluginEvent &>(fault_event) = make_plugin_event(event.plugin_name);
+                fault_event.fault_message = event.error_message;
+                fault_event.call_site = event.call_site;
+                runtime_context_.event_bus->publish(plugin::events::plugin_faulted, fault_event);
+            }
         });
 
-        lcm.set_state_change_callback([this](const std::string &plugin_name,
-                                             plugin::PluginState old_state,
-                                             plugin::PluginState new_state) {
-        LOG_INFO("plugin '{}' lifecycle: {} -> {}",
-                 plugin_name, plugin::to_string(old_state), plugin::to_string(new_state));
+        lcm.set_state_change_callback([this](const std::string &plugin_name, plugin::PluginState old_state, plugin::PluginState new_state) {
+            LOG_INFO("plugin '{}' lifecycle: {} -> {}", plugin_name, plugin::to_string(old_state), plugin::to_string(new_state));
 
-        if (runtime_context_.event_bus) {
-            if (new_state == plugin::PluginState::initialized) {
-                runtime_context_.event_bus->publish(
-                    plugin::events::plugin_initialized, make_plugin_event(plugin_name));
-            } else if (new_state == plugin::PluginState::active) {
-                runtime_context_.event_bus->publish(
-                    plugin::events::plugin_activated, make_plugin_event(plugin_name));
-            } else if (new_state == plugin::PluginState::degraded) {
-                runtime_context_.event_bus->publish(
-                    plugin::events::plugin_degraded, make_plugin_event(plugin_name));
-            } else if (new_state == plugin::PluginState::quarantined) {
-                runtime_context_.event_bus->publish(
-                    plugin::events::plugin_quarantined, make_plugin_event(plugin_name));
+            if (runtime_context_.event_bus) {
+                if (new_state == plugin::PluginState::initialized) {
+                    runtime_context_.event_bus->publish(
+                        plugin::events::plugin_initialized, make_plugin_event(plugin_name));
+                } else if (new_state == plugin::PluginState::active) {
+                    runtime_context_.event_bus->publish(
+                        plugin::events::plugin_activated, make_plugin_event(plugin_name));
+                } else if (new_state == plugin::PluginState::degraded) {
+                    runtime_context_.event_bus->publish(
+                        plugin::events::plugin_degraded, make_plugin_event(plugin_name));
+                } else if (new_state == plugin::PluginState::quarantined) {
+                    runtime_context_.event_bus->publish(
+                        plugin::events::plugin_quarantined, make_plugin_event(plugin_name));
+                }
             }
-        }
         });
     }
 
@@ -321,11 +302,11 @@ namespace yuan::app
 
         if (!pluginManager.load(plugin_name)) {
             LOG_ERROR("runtime load plugin '{}' failed", plugin_name);
+
             if (runtime_context_.event_bus) {
-                runtime_context_.event_bus->publish(
-                    plugin::events::plugin_load_failed,
-                    make_plugin_load_failed_event(runtime_context_, plugin_name, "runtime load failed"));
+                runtime_context_.event_bus->publish(plugin::events::plugin_load_failed, make_plugin_load_failed_event(runtime_context_, plugin_name, "runtime load failed"));
             }
+
             plugin_storages_.erase(plugin_name);
             pluginManager.set_context(make_base_plugin_context(nullptr));
             return false;
@@ -425,10 +406,9 @@ namespace yuan::app
         script_write_times_.erase(plugin_name);
 
         if (runtime_context_.event_bus) {
-            runtime_context_.event_bus->publish(
-                plugin::events::plugin_unloaded,
-                make_plugin_event(plugin_name));
+            runtime_context_.event_bus->publish(plugin::events::plugin_unloaded, make_plugin_event(plugin_name));
         }
+
         return true;
     }
 
@@ -454,20 +434,24 @@ namespace yuan::app
             if (!script_entry_path(plugin_name, path)) {
                 continue;
             }
+
             std::error_code ec;
             const auto current_time = std::filesystem::last_write_time(path, ec);
             if (ec) {
                 continue;
             }
+
             auto it = script_write_times_.find(plugin_name);
             if (it == script_write_times_.end()) {
                 script_write_times_[plugin_name] = current_time;
                 continue;
             }
+
             if (it->second != current_time && reload_plugin(plugin_name)) {
                 reloaded.push_back(plugin_name);
             }
         }
+
         return reloaded;
     }
 
@@ -596,10 +580,7 @@ namespace yuan::app
         }
     }
 
-    uint64_t PluginHostService::track_plugin_resource(const std::string &plugin_name,
-                                                      plugin::PluginResourceType type,
-                                                      plugin::ResourceCleanupFn cleanup,
-                                                      const std::string &description)
+    uint64_t PluginHostService::track_plugin_resource(const std::string &plugin_name, plugin::PluginResourceType type, plugin::ResourceCleanupFn cleanup, const std::string &description)
     {
         if (!resource_guard_) {
             return 0;
@@ -615,8 +596,7 @@ namespace yuan::app
         return resource_guard_->untrack(resource_id);
     }
 
-    void PluginHostService::set_plugin_resource_quota(const std::string &plugin_name,
-                                                      const plugin::PluginResourceQuota &quota)
+    void PluginHostService::set_plugin_resource_quota(const std::string &plugin_name, const plugin::PluginResourceQuota &quota)
     {
         if (resource_guard_) {
             resource_guard_->set_quota(plugin_name, quota);
@@ -635,10 +615,10 @@ namespace yuan::app
     {
         pending_http_server_accessor_ = std::move(accessor);
         if (http_interceptor_) {
-            http_interceptor_adapter()->set_server_accessor(
-                [acc = pending_http_server_accessor_]()->void * {
+            http_interceptor_adapter()->set_server_accessor([acc = pending_http_server_accessor_]()->void * 
+            {
                 return acc ? acc() : nullptr;
-                });
+            });
         }
     }
 
@@ -726,10 +706,12 @@ namespace yuan::app
         if (runtime_context_.service_registry) {
             service_catalog_ = std::make_unique<PluginServiceCatalog>(runtime_context_.service_registry);
         }
+
         event_bus_.reset();
         if (runtime_context_.event_bus) {
             event_bus_ = std::make_unique<PluginEventBusAdapter>(runtime_context_.event_bus);
         }
+
         logger_ = std::make_unique<PluginHostLogger>();
         scheduler_ = std::make_unique<PluginHostScheduler>();
         service_registry_ = std::make_unique<PluginServiceRegistryAdapter>();
@@ -747,6 +729,7 @@ namespace yuan::app
                 return acc ? acc() : nullptr;
                 });
         }
+
         if (pending_http_middleware_installer_ || pending_http_route_installer_) {
             http_interceptor_adapter()->set_installers(
                 pending_http_middleware_installer_,
@@ -771,12 +754,14 @@ namespace yuan::app
                         plugin::events::plugin_load_failed,
                         make_plugin_load_failed_event(runtime_context_, pluginName, "plugin manager load returned false"));
                 }
+
                 plugin_storages_.erase(pluginName);
                 for (auto it = loaded_plugins_.rbegin(); it != loaded_plugins_.rend(); ++it) {
                     cleanup_plugin_resources(*it);
                     pluginManager.release_plugin(*it);
                     plugin_storages_.erase(*it);
                 }
+
                 loaded_plugins_.clear();
                 pluginManager.set_context(make_base_plugin_context(nullptr));
                 return false;
@@ -796,6 +781,7 @@ namespace yuan::app
                         pluginManager.release_plugin(*rit);
                         plugin_storages_.erase(*rit);
                     }
+
                     loaded_plugins_.clear();
                     pluginManager.set_context(make_base_plugin_context(nullptr));
                     return false;
@@ -888,11 +874,10 @@ namespace yuan::app
             pluginManager.release_plugin(*it);
             plugin_storages_.erase(*it);
             if (runtime_context_.event_bus) {
-                runtime_context_.event_bus->publish(
-                    plugin::events::plugin_unloaded,
-                    make_plugin_event(*it));
+                runtime_context_.event_bus->publish(plugin::events::plugin_unloaded, make_plugin_event(*it));
             }
         }
+
         loaded_plugins_.clear();
         script_write_times_.clear();
         pluginManager.set_context(make_base_plugin_context(nullptr));

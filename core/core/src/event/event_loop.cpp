@@ -124,9 +124,11 @@ namespace yuan::net
             if (it == channels_.end() || it->second != channel) {
                 channel->set_generation(next_generation());
             }
+
             if (it == channels_.end()) {
                 channel_count_.fetch_add(1, std::memory_order_release);
             }
+            
             poller_->update_channel(channel);
             channels_[fd] = channel;
             tombstoned_fds_.erase(fd);
@@ -145,9 +147,11 @@ namespace yuan::net
             channel_count_.fetch_sub(1, std::memory_order_release);
             tombstoned_fds_.insert(fd);
             channel->bump_generation();
+
             if (erase_connection) {
                 connections_.erase(fd);
             }
+
             return true;
         }
 
@@ -214,6 +218,7 @@ namespace yuan::net
                 ::closesocket(static_cast<SOCKET>(wakeup_fd_));
                 wakeup_fd_ = -1;
             }
+
             if (wakeup_wsa_started_) {
                 ::WSACleanup();
                 wakeup_wsa_started_ = false;
@@ -223,6 +228,7 @@ namespace yuan::net
                 ::close(wakeup_read_fd_);
                 wakeup_read_fd_ = -1;
             }
+
             if (wakeup_write_fd_ != -1) {
                 ::close(wakeup_write_fd_);
                 wakeup_write_fd_ = -1;
@@ -251,6 +257,7 @@ namespace yuan::net
                 if (n > 0) {
                     continue;
                 }
+                
                 if (n < 0 && platform::GetLastNativeError() == WSAEINTR) {
                     continue;
                 }
@@ -260,12 +267,14 @@ namespace yuan::net
             if (wakeup_read_fd_ == -1) {
                 return;
             }
+
             char buf[128];
             for (;;) {
                 const auto n = ::read(wakeup_read_fd_, buf, sizeof(buf));
                 if (n > 0) {
                     continue;
                 }
+
                 if (n < 0 && errno == EINTR) {
                     continue;
                 }
@@ -280,6 +289,7 @@ namespace yuan::net
             if (wakeup_fd_ == -1) {
                 return;
             }
+
             const char byte = 1;
             for (;;) {
                 const auto n = ::sendto(static_cast<SOCKET>(wakeup_fd_), &byte, sizeof(byte), 0,
@@ -287,6 +297,7 @@ namespace yuan::net
                 if (n == 1) {
                     return;
                 }
+                
                 const int err = platform::GetLastNativeError();
                 if (err == WSAEINTR) {
                     continue;
@@ -297,12 +308,14 @@ namespace yuan::net
             if (wakeup_write_fd_ == -1) {
                 return;
             }
+
             const char byte = 1;
             for (;;) {
                 const auto n = ::write(wakeup_write_fd_, &byte, sizeof(byte));
                 if (n == 1 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) {
                     return;
                 }
+
                 if (n < 0 && errno == EINTR) {
                     continue;
                 }
@@ -330,6 +343,7 @@ namespace yuan::net
             LOG_ERROR("EventLoop destroyed while its loop thread is still running");
             std::terminate();
         }
+
         std::unordered_map<int, std::shared_ptr<Connection>> connections;
         {
             std::lock_guard<yuan::base::Spinlock> lock(data_->spinlock_);
@@ -337,6 +351,7 @@ namespace yuan::net
             if (data_->is_wakeup_fd(data_->wakeup_channel_.get_fd())) {
                 data_->remove_registered_channel_locked(&data_->wakeup_channel_, false);
             }
+
             data_->channels_.clear();
             data_->channel_count_.store(0, std::memory_order_release);
             data_->tombstoned_fds_.clear();
@@ -352,6 +367,7 @@ namespace yuan::net
                 val->detach_owner_event_handler();
             }
         }
+
         data_->close_wakeup_fd();
     }
 
@@ -367,15 +383,18 @@ namespace yuan::net
                 LOG_ERROR("EventLoop::loop called concurrently");
                 return EventLoopExitReason::quit_requested;
             }
+
             // A stopped loop may be entered again after a coroutine-resume
             // exit. A quit requested before the first start must not be
             // erased, while flags from a completed run are reset here.
             if (state == HelperData::State::stopped) {
                 data_->resume_coroutine_requested_.store(false, std::memory_order_relaxed);
             }
+
             data_->state_.store(HelperData::State::running, std::memory_order_release);
             data_->loop_running_.store(true, std::memory_order_release);
         }
+        
         setup_lock.unlock();
         data_->resume_coroutine_requested_.store(false, std::memory_order_relaxed);
         data_->loop_thread_id_.store(std::this_thread::get_id(), std::memory_order_relaxed);
@@ -496,6 +515,7 @@ namespace yuan::net
                     if (timeout_ms > 0) {
                         std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
                     }
+
                     if (!processed_work && data_->idle_streak_ < kIdleBackoffShiftSaturation) {
                         ++data_->idle_streak_;
                     }
@@ -510,6 +530,7 @@ namespace yuan::net
                             active_events.push_back(event);
                             continue;
                         }
+
                         auto it = data_->channels_.find(event.fd);
                         if (it == data_->channels_.end()) {
                             continue;
@@ -548,6 +569,7 @@ namespace yuan::net
                         ++dispatched_events;
                         continue;
                     }
+
                     Channel *channel = nullptr;
                     std::shared_ptr<Connection> pinned_connection;
                     {
@@ -669,6 +691,7 @@ namespace yuan::net
             run_in_loop_sync([this, channel]() { close_channel(channel); });
             return;
         }
+
         {
             std::lock_guard<yuan::base::Spinlock> lock(data_->spinlock_);
             const int fd = channel->get_fd();
@@ -704,6 +727,7 @@ namespace yuan::net
             run_in_loop_sync([this, channel]() { update_channel(channel); });
             return;
         }
+
         {
             std::lock_guard<yuan::base::Spinlock> lock(data_->spinlock_);
             const int fd = channel->get_fd();
@@ -787,6 +811,7 @@ namespace yuan::net
         if (!operation) {
             return false;
         }
+
         if (is_in_loop_thread()) {
             operation();
             return true;
@@ -839,12 +864,14 @@ namespace yuan::net
             });
             data_->has_pending_callbacks_.store(true, std::memory_order_release);
         }
+
         wakeup();
         try {
             future.get();
         } catch (...) {
             return false;
         }
+
         return true;
     }
 
@@ -863,15 +890,18 @@ namespace yuan::net
         if (is_in_loop_thread()) {
             return false;
         }
+
         std::unique_lock<std::mutex> lock(data_->lifecycle_mutex_);
         auto stopped = [this]() {
             const auto state = data_->state_.load(std::memory_order_acquire);
             return state == HelperData::State::created || state == HelperData::State::stopped;
         };
+
         if (timeout_ms == 0) {
             data_->lifecycle_cv_.wait(lock, stopped);
             return true;
         }
+
         return data_->lifecycle_cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms), stopped);
     }
 
@@ -881,7 +911,9 @@ namespace yuan::net
             LOG_ERROR("accepts_poll_event_for_test called from a foreign thread while the loop is running");
             return false;
         }
+
         std::lock_guard<yuan::base::Spinlock> lock(data_->spinlock_);
+
         auto it = data_->channels_.find(event.fd);
         return it != data_->channels_.end() && event.generation != 0 &&
                it->second && it->second->has_events() &&
@@ -889,10 +921,7 @@ namespace yuan::net
                (it->second->get_events() & event.revents) != Channel::NONE_EVENT;
     }
 
-    std::unique_ptr<EventLoop::ExternalFdRegistration> EventLoop::register_external_fd(
-        int fd,
-        std::shared_ptr<SelectHandler> handler,
-        int events)
+    std::unique_ptr<EventLoop::ExternalFdRegistration> EventLoop::register_external_fd(int fd, std::shared_ptr<SelectHandler> handler, int events)
     {
         if (fd < 0 || !handler || events == Channel::NONE_EVENT) {
             return nullptr;
@@ -935,9 +964,11 @@ namespace yuan::net
 
             const auto previous = status;
             status = Status::closing;
+
             if (loop && previous == Status::registered) {
                 loop->close_channel(channel.get());
             }
+
             channel->disable_all();
             channel->clear_handler();
             handler.reset();

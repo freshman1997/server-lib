@@ -1,6 +1,5 @@
 ﻿#ifndef __EVENT_LOOH_H__
 #define __EVENT_LOOH_H__
-#include <atomic>
 #include <coroutine>
 #include <functional>
 #include <memory>

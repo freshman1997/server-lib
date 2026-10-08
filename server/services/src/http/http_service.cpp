@@ -1,4 +1,5 @@
 #include "http/http_service.h"
+#include "base/time.h"
 #include "request.h"
 #include "response.h"
 #include "app_events.h"
@@ -160,21 +161,23 @@ namespace yuan::server
             if (!req) {
                 return {};
             }
+
             if (req->body_buffer_size() > 0) {
                 return req->body_buffer_text();
             }
+
             const char *begin = req->body_begin();
             const char *end = req->body_end();
             if (!begin || !end || end < begin) {
                 return {};
             }
+
             return std::string(begin, end);
         }
 
         uint64_t now_ms()
         {
-            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count());
+            return base::time::steady_now_ms();
         }
 
         bool read_text_file(const std::filesystem::path &path, std::string &out)
@@ -183,7 +186,9 @@ namespace yuan::server
             if (!in.good()) {
                 return false;
             }
+
             out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+
             return !out.empty();
         }
 
@@ -204,12 +209,11 @@ namespace yuan::server
                     return true;
                 }
             }
+
             return false;
         }
 
-        void reply_asset(yuan::net::http::HttpResponse *resp,
-                         const std::string &content,
-                         const char *content_type)
+        void reply_asset(yuan::net::http::HttpResponse *resp, const std::string &content, const char *content_type)
         {
             resp->set_response_code(yuan::net::http::ResponseCode::ok_);
             resp->add_header("Content-Type", content_type);
@@ -218,9 +222,7 @@ namespace yuan::server
             resp->send();
         }
 
-        nlohmann::json build_task_stats_json(
-            const yuan::server::BitTorrentService::ManagedTask &task,
-            const yuan::net::bit_torrent::BitTorrentClient *client)
+        nlohmann::json build_task_stats_json(const yuan::server::BitTorrentService::ManagedTask &task, const yuan::net::bit_torrent::BitTorrentClient *client)
         {
             nlohmann::json item;
             item["id"] = task.id;
@@ -236,6 +238,7 @@ namespace yuan::server
             item["active"] = (client != nullptr);
             item["running"] = (client != nullptr && client->is_running());
             item["has_torrent_data"] = task.has_torrent_data;
+
             if (client && client->has_loaded_torrent()) {
                 const auto &stats = client->get_stats();
                 item["progress"] = stats.progress_;
@@ -260,6 +263,7 @@ namespace yuan::server
                 item["pieces_downloaded"] = 0;
                 item["pieces_total"] = 0;
             }
+
             return item;
         }
 
@@ -277,7 +281,6 @@ namespace yuan::server
             channel->broadcast(snapshot.dump(), "overview");
         }
     }
-
 
     HttpService::HttpService(int port, yuan::net::http::HttpServerConfig config)
         : port_(port), config_(std::move(config)), server_(std::make_unique<yuan::net::http::HttpServer>(config_)), host_({ "http", "http", port })
@@ -1683,9 +1686,11 @@ namespace yuan::server
                 resp->send();
                 return;
             }
+
             if (!authorize_admin(req, resp)) {
                 return;
             }
+
             if (!runtime_context_.service_registry) {
                 resp->json("{\"error\":\"service_registry_unavailable\"}", yuan::net::http::ResponseCode::service_unavailable);
                 resp->send();
@@ -1696,6 +1701,7 @@ namespace yuan::server
             if (!bt_service) {
                 bt_service = runtime_context_.service_registry->find_service_as<BitTorrentService>("bt");
             }
+
             if (!bt_service) {
                 resp->json("{\"error\":\"bittorrent_service_not_found\"}", yuan::net::http::ResponseCode::not_found);
                 resp->send();
@@ -2093,6 +2099,7 @@ namespace yuan::server
             [service_lifecycle_handler](const yuan::eventbus::Event &event) {
                 service_lifecycle_handler(true, event);
             });
+        
         if (token_activated != 0) {
             event_tokens_.push_back(token_activated);
         }
@@ -2101,6 +2108,7 @@ namespace yuan::server
             [service_lifecycle_handler](const yuan::eventbus::Event &event) {
                 service_lifecycle_handler(false, event);
             });
+        
         if (token_stopped != 0) {
             event_tokens_.push_back(token_stopped);
         }
@@ -2117,6 +2125,7 @@ namespace yuan::server
                     }
                 }
             });
+        
         if (token_bt_peer != 0) {
             event_tokens_.push_back(token_bt_peer);
         }
@@ -2134,6 +2143,7 @@ namespace yuan::server
                     }
                 }
             });
+        
         if (token_bt_piece != 0) {
             event_tokens_.push_back(token_bt_piece);
         }
@@ -2151,6 +2161,7 @@ namespace yuan::server
                     }
                 }
             });
+        
         if (token_bt_done != 0) {
             event_tokens_.push_back(token_bt_done);
         }

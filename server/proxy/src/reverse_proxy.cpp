@@ -32,7 +32,7 @@ namespace yuan::net::http
 {
     namespace
     {
-        static uint64_t now_ms_steady()
+        uint64_t now_ms_steady()
         {
             return base::time::steady_now_ms();
         }
@@ -63,6 +63,7 @@ namespace yuan::net::http
             if (from.empty()) {
                 return;
             }
+
             std::size_t pos = 0;
             while ((pos = value.find(from, pos)) != std::string::npos) {
                 value.replace(pos, from.size(), to);
@@ -70,11 +71,7 @@ namespace yuan::net::http
             }
         }
 
-        std::string expand_proxy_header_value(HttpRequest *req,
-                                              std::string value,
-                                              const std::string &original_host,
-                                              const std::string &remote_addr,
-                                              const std::string &proxy_add_x_forwarded_for)
+        std::string expand_proxy_header_value(const HttpRequest *req, std::string value, const std::string &original_host, const std::string &remote_addr, const std::string &proxy_add_x_forwarded_for)
         {
             const std::string request_uri = req ? req->get_raw_url() : "/";
             const std::string uri = req ? std::string(req->get_path()) : "/";
@@ -88,12 +85,12 @@ namespace yuan::net::http
             return value;
         }
 
-        void append_header_map(const nlohmann::json &obj,
-                               std::vector<std::pair<std::string, std::string>> &headers)
+        void append_header_map(const nlohmann::json &obj, std::vector<std::pair<std::string, std::string>> &headers)
         {
             if (!obj.is_object()) {
                 return;
             }
+
             for (auto it = obj.begin(); it != obj.end(); ++it) {
                 if (it.key().empty() || !it.value().is_string()) {
                     continue;
@@ -102,17 +99,18 @@ namespace yuan::net::http
             }
         }
 
-        void append_proxy_redirects(const nlohmann::json &value,
-                                    std::vector<ProxyRedirectRule> &redirects)
+        void append_proxy_redirects(const nlohmann::json &value, std::vector<ProxyRedirectRule> &redirects)
         {
             auto append_one = [&](const nlohmann::json &item) {
                 if (!item.is_object()) {
                     return;
                 }
+
                 if (!item.contains("from") || !item["from"].is_string() ||
                     !item.contains("to") || !item["to"].is_string()) {
                     return;
                 }
+
                 ProxyRedirectRule rule;
                 rule.from = item["from"].get<std::string>();
                 rule.to = item["to"].get<std::string>();
@@ -128,11 +126,13 @@ namespace yuan::net::http
                 }
                 return;
             }
+
             if (value.is_object()) {
                 if (value.contains("from") || value.contains("to")) {
                     append_one(value);
                     return;
                 }
+
                 for (auto it = value.begin(); it != value.end(); ++it) {
                     if (!it.value().is_string()) {
                         continue;
@@ -153,6 +153,7 @@ namespace yuan::net::http
             if (!arr.is_array()) {
                 return;
             }
+
             for (const auto &item : arr) {
                 if (item.is_string()) {
                     values.push_back(item.get<std::string>());
@@ -165,23 +166,24 @@ namespace yuan::net::http
             if (!arr.is_array()) {
                 return;
             }
+
             for (const auto &item : arr) {
                 if (!item.is_string()) {
                     continue;
                 }
-                std::string method = item.get<std::string>();
-                std::transform(method.begin(), method.end(), method.begin(), [](unsigned char ch) {
+
+                auto method = item.get<std::string>();
+                std::ranges::transform(method, method.begin(), [](const unsigned char ch) {
                     return static_cast<char>(std::toupper(ch));
                 });
+
                 if (!method.empty()) {
                     methods.insert(std::move(method));
                 }
             }
         }
 
-        void append_access_values(const nlohmann::json &value,
-                                  bool allow,
-                                  std::vector<AccessRule> &rules)
+        void append_access_values(const nlohmann::json &value, bool allow, std::vector<AccessRule> &rules)
         {
             if (value.is_string()) {
                 AccessRule rule;
@@ -190,9 +192,11 @@ namespace yuan::net::http
                 rules.push_back(std::move(rule));
                 return;
             }
+
             if (!value.is_array()) {
                 return;
             }
+
             for (const auto &item : value) {
                 if (!item.is_string()) {
                     continue;
@@ -260,6 +264,7 @@ namespace yuan::net::http
                 if (!obj.contains(key) || !obj[key].is_string()) {
                     return;
                 }
+
                 const auto match = lower_ascii(trim_ascii_copy(obj[key].get<std::string>()));
                 if (match == "exact" || match == "=") {
                     route.match_type = ProxyRoute::MatchType::exact;
@@ -278,6 +283,7 @@ namespace yuan::net::http
                     route.strip_prefix = false;
                 }
             };
+
             apply_string("match");
             apply_string("location_match");
         }
@@ -316,9 +322,7 @@ namespace yuan::net::http
             return out;
         }
 
-        bool reject_method_if_not_allowed(HttpRequest *req,
-                                          HttpResponse *resp,
-                                          const std::unordered_set<std::string> &allowed_methods)
+        bool reject_method_if_not_allowed(HttpRequest *req, HttpResponse *resp, const std::unordered_set<std::string> &allowed_methods)
         {
             if (!req || !resp || allowed_methods.empty()) {
                 return false;
@@ -341,19 +345,22 @@ namespace yuan::net::http
         std::string remote_ip_from_request(HttpRequest *req)
         {
             auto *ctx = req ? req->get_context() : nullptr;
-            auto *conn = ctx ? ctx->get_connection() : nullptr;
+            const auto *conn = ctx ? ctx->get_connection() : nullptr;
             if (!conn) {
                 return {};
             }
+
             std::string remote = conn->get_remote_address().to_address_key();
             if (!remote.empty() && remote.front() == '[') {
                 const auto close = remote.find(']');
                 return close == std::string::npos ? remote : remote.substr(1, close - 1);
             }
+
             const auto first_colon = remote.find(':');
             if (first_colon != std::string::npos && remote.find(':', first_colon + 1) == std::string::npos) {
                 remote.resize(first_colon);
             }
+
             return remote;
         }
 
@@ -365,6 +372,7 @@ namespace yuan::net::http
                 if (pos >= value.size()) {
                     return std::nullopt;
                 }
+
                 uint32_t octet = 0;
                 std::size_t digits = 0;
                 while (pos < value.size() && std::isdigit(static_cast<unsigned char>(value[pos])) != 0) {
@@ -375,9 +383,11 @@ namespace yuan::net::http
                     ++pos;
                     ++digits;
                 }
+
                 if (digits == 0) {
                     return std::nullopt;
                 }
+
                 out = (out << 8) | octet;
                 if (part < 3) {
                     if (pos >= value.size() || value[pos] != '.') {
@@ -395,6 +405,7 @@ namespace yuan::net::http
             if (value.empty()) {
                 return false;
             }
+
             if (lower_ascii(value) == "all") {
                 return true;
             }
@@ -406,12 +417,14 @@ namespace yuan::net::http
                 if (!network || !remote) {
                     return false;
                 }
+
                 int prefix = -1;
                 try {
                     prefix = std::stoi(value.substr(slash + 1));
                 } catch (...) {
                     return false;
                 }
+
                 if (prefix < 0 || prefix > 32) {
                     return false;
                 }
@@ -427,12 +440,14 @@ namespace yuan::net::http
             if (rules.empty()) {
                 return true;
             }
+
             const std::string remote_ip = remote_ip_from_request(req);
             for (const auto &rule : rules) {
                 if (access_rule_matches(remote_ip, rule)) {
                     return rule.allow;
                 }
             }
+
             return true;
         }
 
@@ -441,6 +456,7 @@ namespace yuan::net::http
             if (!req || !resp || access_allowed(req, rules)) {
                 return false;
             }
+
             resp->process_error(ResponseCode::forbidden);
             return true;
         }
@@ -450,12 +466,13 @@ namespace yuan::net::http
             if (route.proxy_redirects.empty()) {
                 return std::string(line);
             }
+
             const auto colon = line.find(':');
             if (colon == std::string_view::npos) {
                 return std::string(line);
             }
-            const auto name = lower_ascii(trim_ascii_copy(std::string(line.substr(0, colon))));
-            if (name != "location" && name != "refresh") {
+
+            if (const auto name = lower_ascii(trim_ascii_copy(std::string(line.substr(0, colon)))); name != "location" && name != "refresh") {
                 return std::string(line);
             }
 
@@ -465,6 +482,7 @@ namespace yuan::net::http
                 if (pos == std::string::npos) {
                     continue;
                 }
+
                 value.replace(pos, rule.from.size(), rule.to);
                 std::string out(line.substr(0, colon));
                 out.append(": ");
@@ -485,6 +503,7 @@ namespace yuan::net::http
             for (const auto &name : route.hide_response_headers) {
                 remove_names.insert(lower_ascii(trim_ascii_copy(name)));
             }
+
             for (const auto &header : route.response_headers) {
                 remove_names.insert(lower_ascii(trim_ascii_copy(header.first)));
             }
@@ -497,6 +516,7 @@ namespace yuan::net::http
             if (status_end == std::string_view::npos || status_end > header_end) {
                 return std::string(data);
             }
+
             out.append(data.substr(0, status_end + 2));
             line_begin = status_end + 2;
 
@@ -505,6 +525,7 @@ namespace yuan::net::http
                 if (line_end == std::string_view::npos || line_end > header_end) {
                     break;
                 }
+
                 const auto line = data.substr(line_begin, line_end - line_begin);
                 const auto name = header_name_lower(line);
                 if (name.empty() || remove_names.find(name) == remove_names.end()) {
@@ -535,10 +556,12 @@ namespace yuan::net::http
             if (line_end == std::string_view::npos) {
                 return 0;
             }
+
             const auto first_space = data.find(' ');
             if (first_space == std::string_view::npos || first_space + 3 > line_end) {
                 return 0;
             }
+
             int code = 0;
             for (std::size_t i = 0; i < 3; ++i) {
                 const char ch = data[first_space + 1 + i];
@@ -556,16 +579,19 @@ namespace yuan::net::http
             if (header_end == std::string_view::npos) {
                 return std::nullopt;
             }
+
             std::size_t line_begin = data.find("\r\n");
             if (line_begin == std::string_view::npos || line_begin >= header_end) {
                 return std::nullopt;
             }
+
             line_begin += 2;
             while (line_begin < header_end) {
                 const auto line_end = data.find("\r\n", line_begin);
                 if (line_end == std::string_view::npos || line_end > header_end) {
                     break;
                 }
+
                 const auto line = data.substr(line_begin, line_end - line_begin);
                 if (header_name_lower(line) == "content-length") {
                     const auto colon = line.find(':');
@@ -579,8 +605,10 @@ namespace yuan::net::http
                         return std::nullopt;
                     }
                 }
+
                 line_begin = line_end + 2;
             }
+
             return std::nullopt;
         }
 
@@ -590,17 +618,20 @@ namespace yuan::net::http
             if (header_end == std::string_view::npos) {
                 return {};
             }
+
             const std::string expected = lower_ascii(trim_ascii_copy(std::string(header_name)));
             std::size_t line_begin = data.find("\r\n");
             if (line_begin == std::string_view::npos || line_begin >= header_end) {
                 return {};
             }
+
             line_begin += 2;
             while (line_begin < header_end) {
                 const auto line_end = data.find("\r\n", line_begin);
                 if (line_end == std::string_view::npos || line_end > header_end) {
                     break;
                 }
+
                 const auto line = data.substr(line_begin, line_end - line_begin);
                 if (header_name_lower(line) == expected) {
                     const auto colon = line.find(':');
@@ -608,6 +639,7 @@ namespace yuan::net::http
                                ? std::string{}
                                : trim_ascii_copy(std::string(line.substr(colon + 1)));
                 }
+
                 line_begin = line_end + 2;
             }
             return {};
@@ -634,6 +666,7 @@ namespace yuan::net::http
                 if (line_end == std::string_view::npos || line_end > header_end) {
                     break;
                 }
+
                 const auto line = data.substr(line_begin, line_end - line_begin);
                 if (header_name_lower(line) != "x-cache") {
                     out.append(line);
@@ -641,6 +674,7 @@ namespace yuan::net::http
                 }
                 line_begin = line_end + 2;
             }
+
             out.append("X-Cache: ");
             out.append(value);
             out.append("\r\n\r\n");
@@ -654,20 +688,25 @@ namespace yuan::net::http
             if (payload.size() > route.cache_max_response_bytes) {
                 return false;
             }
+
             const auto header_end = payload.find("\r\n\r\n");
             if (header_end == std::string::npos) {
                 return false;
             }
+
             if (parse_proxy_status_code(payload) != 200) {
                 return false;
             }
+
             const auto content_length = parse_proxy_content_length(payload);
             if (!content_length) {
                 return false;
             }
+
             if (!route.cache_ignore_set_cookie && !proxy_header_value(payload, "set-cookie").empty()) {
                 return false;
             }
+
             if (!route.cache_ignore_cache_control) {
                 const auto cache_control = lower_ascii(proxy_header_value(payload, "cache-control"));
                 if (cache_control.find("no-store") != std::string::npos ||
@@ -675,6 +714,7 @@ namespace yuan::net::http
                     return false;
                 }
             }
+
             return payload.size() >= header_end + 4 + *content_length;
         }
 
@@ -683,10 +723,12 @@ namespace yuan::net::http
             if (!req) {
                 return false;
             }
+
             for (const auto &name : headers) {
                 if (name.empty()) {
                     continue;
                 }
+
                 const auto *value = req->get_header(name);
                 if (value && !value->empty()) {
                     return true;
@@ -695,9 +737,7 @@ namespace yuan::net::http
             return false;
         }
 
-        std::string expand_proxy_cache_key(HttpRequest *req,
-                                           const std::string &route_key,
-                                           std::string value)
+        std::string expand_proxy_cache_key(const HttpRequest *req, const std::string &route_key, std::string value)
         {
             const std::string request_uri = req ? req->get_raw_url() : "/";
             const std::string uri = req ? std::string(req->get_path()) : "/";
@@ -707,6 +747,7 @@ namespace yuan::net::http
                     host = *header;
                 }
             }
+
             replace_all(value, "$scheme", "http");
             replace_all(value, "$host", host);
             replace_all(value, "$http_host", host);
@@ -716,14 +757,12 @@ namespace yuan::net::http
             return value;
         }
 
-        std::string make_proxy_cache_key(HttpRequest *req,
-                                         const ProxyRoute &route,
-                                         const std::string &route_key,
-                                         const std::string &url)
+        std::string make_proxy_cache_key(HttpRequest *req, const ProxyRoute &route, const std::string &route_key, const std::string &url)
         {
             if (!route.cache_key_template.empty()) {
                 return expand_proxy_cache_key(req, route_key, route.cache_key_template);
             }
+
             std::string host;
             if (req) {
                 if (const auto *header = req->get_header("host")) {
@@ -797,6 +836,7 @@ namespace yuan::net::http
             }
         }
     }
+
     void TargetConnectionPool::remove(Connection * conn)
     {
         Connection *to_close = nullptr;
@@ -810,6 +850,7 @@ namespace yuan::net::http
                 }
             }
         }
+
         if (to_close) {
             to_close->close();
         }
@@ -879,7 +920,7 @@ namespace yuan::net::http
 
     size_t TargetConnectionPool::total_count() const
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::lock_guard lock(mutex_);
         return connections_.size();
     }
 
@@ -955,7 +996,7 @@ namespace yuan::net::http
             }
         }
 
-        for (auto &pool : pool_snapshot) {
+        for (const auto &pool : pool_snapshot) {
             pool->close_all();
         }
 
@@ -999,14 +1040,12 @@ namespace yuan::net::http
                 mapping = server_it->second;
                 is_server = true;
             } else {
-                auto client_it = cs_mapping_.find(conn_ptr);
-                if (client_it != cs_mapping_.end() && client_it->second) {
+                if (auto client_it = cs_mapping_.find(conn_ptr); client_it != cs_mapping_.end() && client_it->second) {
                     forward_data(conn_ptr, client_it->second);
                     client_it->second->flush();
                     return;
-                } else {
-                    return;
                 }
+                return;
             }
         }
 
@@ -1029,8 +1068,7 @@ namespace yuan::net::http
                 forward_data(conn_ptr, mapping.client_conn);
             } else {
                 constexpr std::size_t kMaxProxyResponseHeaderBytes = 64 * 1024;
-                const auto input = conn_ptr->take_input_byte_buffer();
-                if (!input.empty()) {
+                if (const auto input = conn_ptr->take_input_byte_buffer(); !input.empty()) {
                     std::string out;
                     std::string cache_key_to_store;
                     std::string cache_payload_to_store;
@@ -1041,6 +1079,7 @@ namespace yuan::net::http
                         if (server_it == sc_mapping_.end()) {
                             return;
                         }
+
                         auto &state = server_it->second;
                         if (state.response_header_done) {
                             out.assign(input.read_ptr(), input.readable_bytes());
@@ -1061,6 +1100,7 @@ namespace yuan::net::http
                                 state.cache_candidate = false;
                             }
                         }
+
                         if (state.cache_candidate && !out.empty()) {
                             if (state.cache_buffer.size() + out.size() > route.cache_max_response_bytes) {
                                 state.cache_candidate = false;
@@ -1082,13 +1122,14 @@ namespace yuan::net::http
                             }
                         }
                     }
+
                     if (!cache_key_to_store.empty() && cache_ttl_ms > 0) {
                         std::lock_guard<std::mutex> lock(cache_mutex_);
                         response_cache_[cache_key_to_store] = CachedProxyResponse{
-                            std::move(cache_payload_to_store),
-                            now_ms_steady() + static_cast<uint64_t>(cache_ttl_ms)
+                            std::move(cache_payload_to_store), now_ms_steady() + static_cast<uint64_t>(cache_ttl_ms)
                         };
                     }
+
                     if (!out.empty()) {
                         mapping.client_conn->write(::yuan::buffer::ByteBuffer(std::string_view(out)));
                     }
@@ -1113,14 +1154,14 @@ namespace yuan::net::http
             is_server = (sc_mapping_.find(conn_ptr) != sc_mapping_.end());
         }
 
-        const bool unmapped = unmap_and_close_peer(conn_ptr, is_server);
-        if (!unmapped) {
+        if (const bool unmapped = unmap_and_close_peer(conn_ptr, is_server); !unmapped) {
             ++stats_.unmapped_close_events;
             LOG_DEBUG_TAG("on_close",
                           "[Proxy] close without mapping peer={} side={}",
                           conn_ptr->get_remote_address().to_address_key(),
                           is_server ? "server" : "client");
         }
+
         remove_connection_from_pools(conn_ptr);
     }
 
@@ -1152,6 +1193,7 @@ namespace yuan::net::http
             } else {
                 continue;
             }
+
             apply_match_type(proxyCfg, route);
 
             if (proxyCfg.contains("target") && proxyCfg["target"].is_array()) {
@@ -1191,39 +1233,51 @@ namespace yuan::net::http
             if (proxyCfg.contains("strip_prefix") && proxyCfg["strip_prefix"].is_boolean()) {
                 route.strip_prefix = proxyCfg["strip_prefix"].get<bool>();
             }
+
             if (proxyCfg.contains("rewrite") && proxyCfg["rewrite"].is_string()) {
                 route.rewrite_prefix = proxyCfg["rewrite"].get<std::string>();
             }
+
             if (proxyCfg.contains("connect_timeout") && proxyCfg["connect_timeout"].is_number()) {
                 route.connect_timeout_ms = proxyCfg["connect_timeout"].get<int>();
             }
+
             if (proxyCfg.contains("read_timeout") && proxyCfg["read_timeout"].is_number()) {
                 route.read_timeout_ms = proxyCfg["read_timeout"].get<int>();
             }
+
             if (proxyCfg.contains("write_timeout") && proxyCfg["write_timeout"].is_number()) {
                 route.write_timeout_ms = proxyCfg["write_timeout"].get<int>();
             }
+
             if (proxyCfg.contains("max_retries") && proxyCfg["max_retries"].is_number()) {
                 route.max_retries = proxyCfg["max_retries"].get<int>();
             }
+
             if (proxyCfg.contains("pool_size") && proxyCfg["pool_size"].is_number_unsigned()) {
                 route.max_pool_size_per_target = proxyCfg["pool_size"].get<size_t>();
             }
+
             if (proxyCfg.contains("idle_timeout") && proxyCfg["idle_timeout"].is_number()) {
                 route.idle_timeout_seconds = proxyCfg["idle_timeout"].get<size_t>();
             }
+
             if (proxyCfg.contains("proxy_cache") && proxyCfg["proxy_cache"].is_boolean()) {
                 route.cache_enabled = proxyCfg["proxy_cache"].get<bool>();
             }
+
             if (proxyCfg.contains("proxy_cache_valid") && proxyCfg["proxy_cache_valid"].is_number_integer()) {
                 route.cache_ttl_ms = proxyCfg["proxy_cache_valid"].get<int>();
             }
+
             if (proxyCfg.contains("proxy_cache_ttl") && proxyCfg["proxy_cache_ttl"].is_number_integer()) {
                 route.cache_ttl_ms = proxyCfg["proxy_cache_ttl"].get<int>();
             }
+
             if (proxyCfg.contains("proxy_cache_max_size") && proxyCfg["proxy_cache_max_size"].is_number_unsigned()) {
                 route.cache_max_response_bytes = proxyCfg["proxy_cache_max_size"].get<size_t>();
             }
+
             if (proxyCfg.contains("proxy_cache_methods")) {
                 std::unordered_set<std::string> methods;
                 append_method_set(proxyCfg["proxy_cache_methods"], methods);
@@ -1231,68 +1285,89 @@ namespace yuan::net::http
                     route.cache_methods = std::move(methods);
                 }
             }
+
             if (proxyCfg.contains("proxy_cache_key") && proxyCfg["proxy_cache_key"].is_string()) {
                 route.cache_key_template = proxyCfg["proxy_cache_key"].get<std::string>();
             }
+
             if (proxyCfg.contains("proxy_cache_bypass_headers")) {
                 append_string_array(proxyCfg["proxy_cache_bypass_headers"], route.cache_bypass_headers);
             }
+
             if (proxyCfg.contains("proxy_no_cache_headers")) {
                 append_string_array(proxyCfg["proxy_no_cache_headers"], route.cache_no_cache_headers);
             }
+
             if (proxyCfg.contains("proxy_cache_ignore_cache_control") &&
                 proxyCfg["proxy_cache_ignore_cache_control"].is_boolean()) {
                 route.cache_ignore_cache_control = proxyCfg["proxy_cache_ignore_cache_control"].get<bool>();
             }
+
             if (proxyCfg.contains("proxy_cache_ignore_set_cookie") &&
                 proxyCfg["proxy_cache_ignore_set_cookie"].is_boolean()) {
                 route.cache_ignore_set_cookie = proxyCfg["proxy_cache_ignore_set_cookie"].get<bool>();
             }
+
             if (proxyCfg.contains("preserve_host") && proxyCfg["preserve_host"].is_boolean()) {
                 route.preserve_host = proxyCfg["preserve_host"].get<bool>();
             }
+
             if (proxyCfg.contains("proxy_preserve_host") && proxyCfg["proxy_preserve_host"].is_boolean()) {
                 route.preserve_host = proxyCfg["proxy_preserve_host"].get<bool>();
             }
+
             if (proxyCfg.contains("proxy_set_header")) {
                 append_header_map(proxyCfg["proxy_set_header"], route.request_headers);
             }
+
             if (proxyCfg.contains("proxy_headers")) {
                 append_header_map(proxyCfg["proxy_headers"], route.request_headers);
             }
+
             if (proxyCfg.contains("hide_request_headers")) {
                 append_string_array(proxyCfg["hide_request_headers"], route.hide_request_headers);
             }
+
             if (proxyCfg.contains("proxy_hide_request_headers")) {
                 append_string_array(proxyCfg["proxy_hide_request_headers"], route.hide_request_headers);
             }
+
             if (proxyCfg.contains("proxy_set_response_header")) {
                 append_header_map(proxyCfg["proxy_set_response_header"], route.response_headers);
             }
+
             if (proxyCfg.contains("proxy_response_headers")) {
                 append_header_map(proxyCfg["proxy_response_headers"], route.response_headers);
             }
+
             if (proxyCfg.contains("hide_response_headers")) {
                 append_string_array(proxyCfg["hide_response_headers"], route.hide_response_headers);
             }
+
             if (proxyCfg.contains("proxy_hide_header")) {
                 append_string_array(proxyCfg["proxy_hide_header"], route.hide_response_headers);
             }
+
             if (proxyCfg.contains("proxy_redirect")) {
                 append_proxy_redirects(proxyCfg["proxy_redirect"], route.proxy_redirects);
             }
+
             if (proxyCfg.contains("proxy_redirects")) {
                 append_proxy_redirects(proxyCfg["proxy_redirects"], route.proxy_redirects);
             }
+
             if (proxyCfg.contains("allowed_methods")) {
                 append_method_set(proxyCfg["allowed_methods"], route.allowed_methods);
             }
+
             if (proxyCfg.contains("limit_except")) {
                 append_method_set(proxyCfg["limit_except"], route.allowed_methods);
             }
+
             if (proxyCfg.contains("allow")) {
                 append_access_values(proxyCfg["allow"], true, route.access_rules);
             }
+
             if (proxyCfg.contains("deny")) {
                 append_access_values(proxyCfg["deny"], false, route.access_rules);
             }
@@ -1381,10 +1456,12 @@ namespace yuan::net::http
                 route_it->second.match_type != ProxyRoute::MatchType::prefix_strong) {
                 continue;
             }
+
             if (path.rfind(key, 0) == 0 && key.size() > best_strong_prefix.size()) {
                 best_strong_prefix = key;
             }
         }
+
         if (!best_strong_prefix.empty()) {
             return best_strong_prefix;
         }
@@ -1395,14 +1472,17 @@ namespace yuan::net::http
                 route_it->second.match_type != ProxyRoute::MatchType::regex) {
                 continue;
             }
+
             if (std::regex_search(path, route_it->second.compiled_match)) {
                 return key;
             }
         }
 
-        auto result = url_trie_.find_prefix(path);
-        if (!result || !result.is_registered)
+        const auto result = url_trie_.find_prefix(path);
+        if (!result || !result.is_registered) {
             return "";
+        }
+
         const std::string key = path.substr(0, static_cast<size_t>(result.match_length));
         const auto route_it = routes_.find(key);
         if (route_it == routes_.end() ||
@@ -1421,8 +1501,7 @@ namespace yuan::net::http
     void HttpProxy::handle_websocket_upgrade_by_url(HttpRequest * req, HttpResponse * resp, const std::string & route_key)
     {
         if (!req || !resp || route_key.empty()) {
-            if (resp)
-                resp->process_error(ResponseCode::bad_gateway);
+            if (resp) resp->process_error(ResponseCode::bad_gateway);
             return;
         }
 
@@ -1436,6 +1515,7 @@ namespace yuan::net::http
             }
             route = routeIt->second;
         }
+
         if (reject_method_if_not_allowed(req, resp, route.allowed_methods) ||
             reject_if_access_denied(req, resp, route.access_rules)) {
             return;
@@ -1455,6 +1535,7 @@ namespace yuan::net::http
             std::lock_guard<std::mutex> lock(mapping_mutex_);
             mapped = (cs_mapping_.find(clientConn) != cs_mapping_.end());
         }
+
         if (mapped) {
             ++stats_.ws_duplicate_upgrade_skipped;
             LOG_DEBUG_TAG("handle_websocket_upgrade_by_url",
@@ -1476,7 +1557,7 @@ namespace yuan::net::http
         task.detach();
     }
 
-    yuan::coroutine::Task<void> HttpProxy::serve_proxy_async(HttpRequest * req, HttpResponse * resp)
+    coroutine::Task<void> HttpProxy::serve_proxy_async(HttpRequest * req, HttpResponse * resp)
     {
         if (!req || !resp) {
             co_return;
@@ -1509,9 +1590,11 @@ namespace yuan::net::http
             }
             route = routeIt->second;
         }
+
         if (reject_method_if_not_allowed(req, resp, route.allowed_methods)) {
             co_return;
         }
+
         if (reject_if_access_denied(req, resp, route.access_rules)) {
             co_return;
         }
@@ -1525,8 +1608,7 @@ namespace yuan::net::http
                 co_return;
             }
 
-            auto reqIt = pending_requests_.find(clientConn);
-            if (reqIt != pending_requests_.end()) {
+            if (const auto reqIt = pending_requests_.find(clientConn); reqIt != pending_requests_.end()) {
                 if (reqIt->second >= config::proxy_max_pending) {
                     resp->process_error(ResponseCode::service_unavailable);
                     ++stats_.failed_requests;
@@ -1540,10 +1622,7 @@ namespace yuan::net::http
         co_await handle_proxy_async(req, resp, route_key, route, clientConn);
     }
 
-    yuan::coroutine::Task<void> HttpProxy::handle_proxy_async(HttpRequest *req, HttpResponse *resp,
-                                                              const std::string &route_key,
-                                                              const ProxyRoute &route,
-                                                              Connection *clientConn)
+    yuan::coroutine::Task<void> HttpProxy::handle_proxy_async(HttpRequest *req, HttpResponse *resp, const std::string &route_key, const ProxyRoute &route, Connection *clientConn)
     {
         if (!server_ || !server_->runtime() || !clientConn || !req || !resp) {
             co_return;
@@ -1573,10 +1652,12 @@ namespace yuan::net::http
                     }
                 }
             }
+
             if (!cached_payload.empty()) {
                 clientConn->write_raw_and_flush(set_proxy_cache_header(cached_payload, "HIT"));
                 co_return;
             }
+
             cache_status = cache_bypass ? "BYPASS" : "MISS";
             if (!cache_no_store) {
                 cache_key = lookup_key;
@@ -1589,10 +1670,8 @@ namespace yuan::net::http
             req->set_raw_url(original_url);
             build_forward_request(req, route, target);
 
-            auto pool = get_or_create_pool(target, route);
-            if (pool) {
-                Connection *pooledConn = pool->acquire(this, server_);
-                if (pooledConn) {
+            if (auto pool = get_or_create_pool(target, route)) {
+                if (Connection *pooledConn = pool->acquire(this, server_)) {
                     ++stats_.pool_hits;
                     LOG_DEBUG_TAG("handle_proxy_async",
                                   "[Proxy] pool hit route='{}' target={}:{} active={} total={} attempt={}/{}",
@@ -1622,32 +1701,31 @@ namespace yuan::net::http
 
             const uint64_t dial_start_ms = base::time::steady_now_ms();
 
-            auto connect_result = co_await yuan::coroutine::async_connect(
-                static_cast<yuan::coroutine::RuntimeView>(server_->runtime()->runtime_view()),
+            auto [connection, result] = co_await yuan::coroutine::async_connect(static_cast<yuan::coroutine::RuntimeView>(server_->runtime()->runtime_view()),
                 target.host,
                 target.port,
                 route.connect_timeout_ms > 0 ? static_cast<uint32_t>(route.connect_timeout_ms) : 0U);
 
             const uint64_t dial_elapsed_ms = base::time::steady_now_ms() - dial_start_ms;
 
-            if (connect_result.result != yuan::coroutine::ConnectResult::success || !connect_result.connection) {
+            if (result != yuan::coroutine::ConnectResult::success || !connection) {
                 mark_target_failure(target, route);
                 LOG_WARN_TAG("handle_proxy_async",
                              "[Proxy] upstream dial failed route='{}' target={}:{} result={} elapsed_ms={} timeout_ms={} attempt={}/{}",
                              route_key,
                              target.host,
                              target.port,
-                             connect_result_text(connect_result.result),
+                             connect_result_text(result),
                              dial_elapsed_ms,
                              route.connect_timeout_ms,
                              attempt + 1,
                              max_attempts);
+
                 if (attempt + 1 < max_attempts) {
                     continue;
                 }
-                resp->process_error(connect_result.result == yuan::coroutine::ConnectResult::timed_out
-                                        ? ResponseCode::gateway_timeout
-                                        : ResponseCode::bad_gateway);
+
+                resp->process_error(result == yuan::coroutine::ConnectResult::timed_out ? ResponseCode::gateway_timeout : ResponseCode::bad_gateway);
                 clientConn->flush();
                 ++stats_.failed_requests;
                 co_return;
@@ -1675,7 +1753,7 @@ namespace yuan::net::http
                           attempt + 1,
                           max_attempts);
 
-            auto remote_owner = connect_result.connection;
+            auto remote_owner = connection;
             Connection *remoteConn = &*remote_owner;
             server_->runtime()->register_connection(remote_owner, make_non_owning_handler(this));
 

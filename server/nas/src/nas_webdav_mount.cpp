@@ -11,10 +11,7 @@
 
 namespace yuan::server::nas
 {
-    NasWebDavMountResult mount_nas_webdav(
-        yuan::net::http::HttpServer &server,
-        const NasConfig &config,
-        std::shared_ptr<NasMetadataStore> metadata)
+    NasWebDavMountResult mount_nas_webdav(yuan::net::http::HttpServer &server, const NasConfig &config, std::shared_ptr<NasMetadataStore> metadata)
     {
         NasWebDavMountResult result;
         result.mount_path = config.webdav_mount.empty() ? "/dav" : config.webdav_mount;

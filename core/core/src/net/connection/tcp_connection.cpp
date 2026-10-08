@@ -86,8 +86,7 @@ namespace yuan::net
         }
     }
 
-    TcpConnection::TcpConnection(const std::string ip, int port, int fd)
-        : Connection()
+    TcpConnection::TcpConnection(const std::string ip, int port, int fd) : Connection()
     {
         socket_ = std::make_unique<Socket>(ip, port, false, fd);
         init();
@@ -95,8 +94,7 @@ namespace yuan::net
         channel_->disable_write();
     }
 
-    TcpConnection::TcpConnection(Socket * sock)
-        : socket_(sock), Connection()
+    TcpConnection::TcpConnection(Socket * sock) : socket_(sock), Connection()
     {
         init();
     }
@@ -135,6 +133,7 @@ namespace yuan::net
             eventHandler_->close_channel(yuan::base::owner_ptr(channel_));
             eventHandler_ = nullptr;
         }
+
         channel_->clear_handler();
 
         if (connectionHandlerOwner_ && !close_notified_) {
@@ -143,6 +142,7 @@ namespace yuan::net
                      socket_ ? socket_->get_address()->get_port() : 0,
                      channel_->get_fd());
         }
+
         connectionHandlerOwner_.reset();
 
         if (socket_) {
@@ -236,6 +236,7 @@ namespace yuan::net
                 output_buffer_.push_back(std::make_unique<::yuan::buffer::ByteBuffer>(std::move(buffer)));
             }
         }
+
         if (overflow) {
             do_close();
             return;
@@ -270,7 +271,9 @@ namespace yuan::net
             do_close();
             return;
         }
+
         channel_->enable_write();
+
         if (eventHandler_) {
             eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
         }
@@ -336,6 +339,7 @@ namespace yuan::net
                     } else if (ret < 0 && !is_transient_send_error(write_error)) {
                         send_failed = true;
                     }
+
                     sent_directly = buffer.empty();
                 }
             }
@@ -378,18 +382,22 @@ namespace yuan::net
             do_close();
             return;
         }
+
         if (overflow) {
             do_close();
             return;
         }
+
         if (sent_directly) {
             finish_output_drained();
             return;
         }
+
         channel_->enable_write();
         if (eventHandler_) {
             eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
         }
+
         flush();
     }
 
@@ -403,6 +411,7 @@ namespace yuan::net
             });
             return;
         }
+
         if (data.empty() || state_ != ConnectionState::connected || is_closing_ || output_shutdown_) {
             return;
         }
@@ -456,6 +465,7 @@ namespace yuan::net
             do_close();
             return;
         }
+
         channel_->enable_write();
         if (eventHandler_) {
             eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
@@ -469,7 +479,9 @@ namespace yuan::net
             dispatch_in_owner_loop([self]() { self->flush(); });
             return;
         }
+
         YUAN_NET_PROFILE_ZONE("core.tcp.flush");
+
         if (state_ == ConnectionState::closed || is_closing_) {
             return;
         }
@@ -506,6 +518,7 @@ namespace yuan::net
             if (!front || front->empty()) {
                 break;
             }
+
             if (ssl_handler_) {
                 ret = ssl_handler_->ssl_write(front->read_ptr(), front->readable_bytes());
                 write_error = ret < 0 ? platform::GetLastNativeError() : 0;
@@ -574,6 +587,7 @@ namespace yuan::net
                 } else {
                     channel_->enable_write();
                 }
+
                 if (eventHandler_) {
                     eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
                 }
@@ -598,6 +612,7 @@ namespace yuan::net
             dispatch_in_owner_loop([self]() { (void)self->shutdown_write(); });
             return true;
         }
+
         if (!socket_ || output_shutdown_) {
             return false;
         }
@@ -617,6 +632,7 @@ namespace yuan::net
         if (output_shutdown_ && input_shutdown_) {
             do_close();
         }
+
         return output_shutdown_;
     }
 
@@ -632,6 +648,7 @@ namespace yuan::net
             dispatch_in_owner_loop([self]() { self->close(); });
             return;
         }
+
         if (state_ == ConnectionState::closed || is_closing_) {
             return;
         }
@@ -643,6 +660,7 @@ namespace yuan::net
             do_close();
             return;
         }
+        
         if (front && front->readable_bytes() > 0) {
             channel_->disable_read();
             channel_->enable_write();
@@ -677,6 +695,7 @@ namespace yuan::net
                 close();
                 return;
             }
+
             state_ = ConnectionState::connected;
             local_address_ = socket_->get_local_address();
             notify_connected_event();
@@ -693,6 +712,7 @@ namespace yuan::net
                 }
                 return;
             }
+
             int ret = ssl->ssl_init_action();
             if (ret > 0) {
                 ssl_handshaking_ = false;
@@ -756,6 +776,7 @@ namespace yuan::net
                             close_flag = true;
                             break;
                         }
+
                         channel_->enable_read();
                         if (eventHandler_) {
                             eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
@@ -770,9 +791,11 @@ namespace yuan::net
                             close_flag = true;
                             break;
                         }
+
                         if (platform::ClassifyNativeError(err) == platform::NativeError::interrupted) {
                             continue;
                         }
+
                         channel_->enable_read();
                         if (eventHandler_) {
                             eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
@@ -794,12 +817,15 @@ namespace yuan::net
                 if (state_ == ConnectionState::closed || is_closing_) {
                     return;
                 }
+
                 LOG_INFO("connection closed by peer, ip: {}, port: {}", socket_->get_address()->get_ip(), socket_->get_address()->get_port());
+
                 input_shutdown_ = true;
                 channel_->disable_read();
                 if (eventHandler_) {
                     eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
                 }
+
                 notify_input_shutdown_event();
                 auto *front = output_buffer_.front();
                 const bool has_pending_output = front && front->readable_bytes() > 0;
@@ -844,9 +870,11 @@ namespace yuan::net
                             close_flag = true;
                             break;
                         }
+
                         if (platform::ClassifyNativeError(err) == platform::NativeError::interrupted) {
                             continue;
                         }
+
                         channel_->enable_read();
                         if (eventHandler_) {
                             eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
@@ -867,12 +895,15 @@ namespace yuan::net
                 if (state_ == ConnectionState::closed || is_closing_) {
                     return;
                 }
+
                 LOG_INFO("ssl connection closed by peer, ip: {}, port: {}", socket_->get_address()->get_ip(), socket_->get_address()->get_port());
+
                 input_shutdown_ = true;
                 channel_->disable_read();
                 if (eventHandler_) {
                     eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
                 }
+
                 notify_input_shutdown_event();
                 auto *front = output_buffer_.front();
                 const bool has_pending_output = front && front->readable_bytes() > 0;
@@ -909,6 +940,7 @@ namespace yuan::net
                 }
                 return;
             }
+
             int ret = ssl->ssl_init_action();
             if (ret > 0) {
                 ssl_handshaking_ = false;
@@ -939,6 +971,7 @@ namespace yuan::net
                 if (output_readable_bytes() > 0) {
                     flush();
                 }
+
                 if (state_ == ConnectionState::closing && output_readable_bytes() == 0) {
                     do_close();
                 }
@@ -957,6 +990,7 @@ namespace yuan::net
             }
             return;
         }
+
         if (eventHandler_ == eventHandler) {
             if (eventHandler_) {
                 eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
@@ -968,6 +1002,7 @@ namespace yuan::net
             LOG_WARN("tcp connection event handler switched, fd: {}", channel_->get_fd());
             eventHandler_->close_channel(yuan::base::owner_ptr(channel_));
         }
+
         eventHandler_ = eventHandler;
         set_owner_event_handler(eventHandler_);
         if (eventHandler_) {
@@ -977,6 +1012,7 @@ namespace yuan::net
         } else {
             channel_->clear_handler();
         }
+
         if (eventHandler_) {
             eventHandler_->update_channel(yuan::base::owner_ptr(channel_));
         }
@@ -992,12 +1028,14 @@ namespace yuan::net
             }
             return;
         }
+
         is_closing_ = true;
         state_ = ConnectionState::closed;
         input_shutdown_ = true;
         output_shutdown_ = true;
         pending_output_shutdown_ = false;
         output_buffer_.clear();
+
         if (channel_) {
             channel_->disable_all();
         }
@@ -1006,6 +1044,7 @@ namespace yuan::net
             close_notified_ = true;
             notify_closed_event();
         }
+
         connectionHandlerOwner_.reset();
 
         if (eventHandler_ && channel_) {
@@ -1074,6 +1113,7 @@ namespace yuan::net
         if (ssl.ssl_want_read()) {
             channel_->enable_read();
         }
+
         if (ssl.ssl_want_write()) {
             channel_->enable_write();
         } else {

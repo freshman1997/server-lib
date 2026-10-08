@@ -17,9 +17,11 @@ namespace yuan::server::nas
             while (!text.empty() && (text.front() == '/' || text.front() == '\\')) {
                 text.erase(text.begin());
             }
+            
             while (!text.empty() && (text.back() == '/' || text.back() == '\\')) {
                 text.pop_back();
             }
+            
             return text;
         }
 
@@ -29,10 +31,12 @@ namespace yuan::server::nas
             if (text.empty()) {
                 return {};
             }
+
             const int wide_len = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
             if (wide_len <= 0) {
                 return std::filesystem::path(std::string(text));
             }
+
             std::wstring wide(static_cast<std::size_t>(wide_len), L'\0');
             MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), wide_len);
             return std::filesystem::path(wide);
@@ -48,10 +52,12 @@ namespace yuan::server::nas
             if (wide.empty()) {
                 return {};
             }
+
             const int utf8_len = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
             if (utf8_len <= 0) {
                 return {};
             }
+
             std::string utf8(static_cast<std::size_t>(utf8_len), '\0');
             WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), utf8.data(), utf8_len, nullptr, nullptr);
             return utf8;
@@ -112,9 +118,11 @@ namespace yuan::server::nas
         auto it = std::find_if(shares_.begin(), shares_.end(), [&](const NasShare &share) {
             return share.enabled && share.name == name;
         });
+
         if (it == shares_.end()) {
             return std::nullopt;
         }
+
         return *it;
     }
 

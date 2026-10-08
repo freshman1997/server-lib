@@ -24,12 +24,14 @@ namespace yuan::server::nas
             if (unix_ms <= 0) {
                 return std::chrono::steady_clock::now();
             }
+
             const auto sys_now = std::chrono::system_clock::now();
             const auto steady_now = std::chrono::steady_clock::now();
             const auto target = std::chrono::system_clock::time_point(std::chrono::milliseconds(unix_ms));
             if (target <= sys_now) {
                 return steady_now;
             }
+
             return steady_now + (target - sys_now);
         }
     }
@@ -84,6 +86,7 @@ namespace yuan::server::nas
         } else if (metadata_) {
             return make_failed_lock(href);
         }
+
         return to_lock_info(record);
     }
 
@@ -92,11 +95,13 @@ namespace yuan::server::nas
         if (!metadata_) {
             return false;
         }
+
         prune_expired();
         auto record = metadata_->find_webdav_lock(normalize_token(token));
         if (!record || !lock_is_active(*record)) {
             return false;
         }
+
         record->expires_at_unix_ms = unix_ms_after(timeout);
         return metadata_->upsert_webdav_lock(*record);
     }
@@ -125,15 +130,19 @@ namespace yuan::server::nas
         if (!metadata_) {
             return out;
         }
+
         prune_expired();
+
         auto route = route_of(href);
         if (!route) {
             return out;
         }
+
         auto share = shares_ ? shares_->find_by_name(route->share_name) : std::nullopt;
         if (!share) {
             return out;
         }
+
         const std::string path = route->relative_path.empty() ? "/" : "/" + route->relative_path;
         for (const auto &record : metadata_->list_webdav_locks(share->id, path)) {
             if (!lock_is_active(record)) {
@@ -141,6 +150,7 @@ namespace yuan::server::nas
             }
             out.push_back(to_lock_info(record));
         }
+
         return out;
     }
 
@@ -149,11 +159,14 @@ namespace yuan::server::nas
         if (!metadata_) {
             return std::nullopt;
         }
+
         prune_expired();
+
         auto record = metadata_->find_webdav_lock(normalize_token(token));
         if (!record || !lock_is_active(*record)) {
             return std::nullopt;
         }
+
         return record ? std::optional<yuan::net::webdav::LockInfo>(to_lock_info(*record)) : std::nullopt;
     }
 
@@ -178,13 +191,16 @@ namespace yuan::server::nas
         if (pos != std::string::npos) {
             text = text.substr(pos);
         }
+
         if (text.size() >= 2 && text.front() == '<' && text.back() == '>') {
             text = text.substr(1, text.size() - 2);
         }
+
         const auto end = text.find_first_of(">) \t\r\n");
         if (end != std::string::npos) {
             text.resize(end);
         }
+        
         return text;
     }
 

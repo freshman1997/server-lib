@@ -13,6 +13,7 @@ namespace yuan::server::nas
         if (path.empty() || path.front() != '/') {
             path.insert(path.begin(), '/');
         }
+
         const auto query = path.find('?');
         if (query != std::string::npos) {
             path.resize(query);
@@ -30,10 +31,12 @@ namespace yuan::server::nas
         if (route.share_name.empty()) {
             return std::nullopt;
         }
+
         route.relative_path = NasShareManager::normalize_relative_path(route.relative_path);
         if (route.relative_path == "..") {
             return std::nullopt;
         }
+        
         return route;
     }
 

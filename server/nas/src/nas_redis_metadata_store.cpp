@@ -31,9 +31,11 @@ namespace yuan::server::nas
             if (redis_error(value)) {
                 return false;
             }
+
             if (auto status = value->as<yuan::redis::StatusValue>()) {
                 return status->is_ok();
             }
+
             return true;
         }
 
@@ -42,9 +44,11 @@ namespace yuan::server::nas
             if (redis_error(value) || value->get_type() == 0) {
                 return std::nullopt;
             }
+
             if (auto str = value->as<yuan::redis::StringValue>()) {
                 return str->get_value();
             }
+            
             return value->to_string();
         }
 
@@ -54,18 +58,21 @@ namespace yuan::server::nas
             if (redis_error(value)) {
                 return out;
             }
+
             if (auto map = value->as<yuan::redis::MapValue>()) {
                 for (const auto &[k, v] : map->get_map_value()) {
                     out[k] = v ? v->to_string() : "";
                 }
                 return out;
             }
+
             if (auto arr = value->as<yuan::redis::ArrayValue>()) {
                 const auto &values = arr->get_values();
                 for (std::size_t i = 0; i + 1 < values.size(); i += 2) {
                     out[values[i] ? values[i]->to_string() : ""] = values[i + 1] ? values[i + 1]->to_string() : "";
                 }
             }
+
             return out;
         }
 
@@ -75,6 +82,7 @@ namespace yuan::server::nas
             if (redis_error(value)) {
                 return out;
             }
+
             if (auto arr = value->as<yuan::redis::ArrayValue>()) {
                 for (const auto &item : arr->get_values()) {
                     if (item) {
@@ -82,6 +90,7 @@ namespace yuan::server::nas
                     }
                 }
             }
+
             return out;
         }
 
@@ -161,11 +170,13 @@ namespace yuan::server::nas
         if (!available()) {
             return out;
         }
+
         for (const auto &id : redis_string_array(client_->smembers(key("users")))) {
             if (auto user = load_user_by_id(id)) {
                 out.push_back(std::move(*user));
             }
         }
+
         return out;
     }
 
@@ -174,6 +185,7 @@ namespace yuan::server::nas
         if (!available() || user.id.empty() || user.username.empty()) {
             return false;
         }
+
         const std::unordered_map<std::string, std::string> fields{
             { "id", user.id },
             { "username", user.username },
@@ -182,11 +194,13 @@ namespace yuan::server::nas
             { "enabled", user.enabled ? "1" : "0" },
             { "admin", user.admin ? "1" : "0" },
         };
+
         bool ok = true;
         const auto ukey = user_key(user.id);
         for (const auto &[field, value] : fields) {
             ok = !redis_error(client_->hset(ukey, field, value)) && ok;
         }
+
         return ok && redis_ok(client_->set(user_by_name_key(user.username), user.id)) &&
                !redis_error(client_->sadd(key("users"), { user.id }));
     }
@@ -206,11 +220,13 @@ namespace yuan::server::nas
         if (!available()) {
             return out;
         }
+
         for (const auto &id : redis_string_array(client_->smembers(key("shares")))) {
             if (auto share = load_share_by_id(id)) {
                 out.push_back(std::move(*share));
             }
         }
+
         return out;
     }
 
@@ -219,6 +235,7 @@ namespace yuan::server::nas
         if (!available() || share.id.empty() || share.name.empty()) {
             return false;
         }
+
         const std::unordered_map<std::string, std::string> fields{
             { "id", share.id },
             { "name", share.name },
@@ -227,11 +244,13 @@ namespace yuan::server::nas
             { "readonly", share.readonly ? "1" : "0" },
             { "default_permissions", permission_to_string(share.default_permissions) },
         };
+
         bool ok = true;
         const auto skey = share_key(share.id);
         for (const auto &[field, value] : fields) {
             ok = !redis_error(client_->hset(skey, field, value)) && ok;
         }
+
         ok = ok &&
                   redis_ok(client_->set(share_by_name_key(share.name), share.id)) &&
                   !redis_error(client_->sadd(key("shares"), { share.id }));
@@ -246,6 +265,7 @@ namespace yuan::server::nas
         if (!available()) {
             return NasPermission::none;
         }
+
         auto value = redis_string(client_->hget(acl_key(share_id), std::string(subject)));
         return value ? permission_from_string(*value) : NasPermission::none;
     }
@@ -344,12 +364,14 @@ namespace yuan::server::nas
         for (const auto &[field, value] : fields) {
             ok = !redis_error(client_->hset(lkey, field, value)) && ok;
         }
+
         ok = ok && !redis_error(client_->sadd(lock_index_key(lock.share_id), { lock.token }));
         if (!ok) {
             (void)client_->del({ lock_guard_key(lock.token) });
             (void)client_->del({ lkey });
             (void)client_->srem(lock_index_key(lock.share_id), { lock.token });
         }
+
         return ok;
     }
 
@@ -361,19 +383,20 @@ namespace yuan::server::nas
         return load_lock_by_token(token);
     }
 
-    std::vector<NasWebDavLockRecord> NasRedisMetadataStore::list_webdav_locks(std::string_view share_id,
-                                                                              std::string_view path) const
+    std::vector<NasWebDavLockRecord> NasRedisMetadataStore::list_webdav_locks(std::string_view share_id, std::string_view path) const
     {
         std::vector<NasWebDavLockRecord> out;
         if (!available()) {
             return out;
         }
+
         const std::string target = normalize_path_key(path);
         for (const auto &token : redis_string_array(client_->smembers(lock_index_key(share_id)))) {
             auto lock = load_lock_by_token(token);
             if (!lock) {
                 continue;
             }
+
             const std::string lock_path = normalize_path_key(lock->path);
             const bool exact = lock_path == target;
             const bool child = lock->depth == "infinity" &&
@@ -382,6 +405,7 @@ namespace yuan::server::nas
                 out.push_back(std::move(*lock));
             }
         }
+
         return out;
     }
 
@@ -390,6 +414,7 @@ namespace yuan::server::nas
         if (!available() || token.empty()) {
             return false;
         }
+
         auto lock = load_lock_by_token(token);
         if (lock) {
             (void)client_->srem(lock_index_key(lock->share_id), { std::string(token) });
@@ -472,11 +497,13 @@ namespace yuan::server::nas
             { "last_seen_unix_ms", std::to_string(session.last_seen_unix_ms) },
             { "request_count", std::to_string(session.request_count) },
         };
+
         bool ok = true;
         const auto skey = admin_session_key(session.id);
         for (const auto &[field, value] : fields) {
             ok = !redis_error(client_->hset(skey, field, value)) && ok;
         }
+        
         return ok && !redis_error(client_->sadd(key("admin:sessions"), { session.id }));
     }
 
@@ -486,17 +513,21 @@ namespace yuan::server::nas
         if (!available() || limit == 0) {
             return out;
         }
+
         for (const auto &id : redis_string_array(client_->smembers(key("admin:sessions")))) {
             if (auto session = load_admin_session_by_id(id)) {
                 out.push_back(std::move(*session));
             }
         }
+
         std::sort(out.begin(), out.end(), [](const auto &lhs, const auto &rhs) {
             return lhs.last_seen_unix_ms > rhs.last_seen_unix_ms;
         });
+
         if (out.size() > limit) {
             out.resize(limit);
         }
+
         return out;
     }
 
@@ -565,6 +596,7 @@ namespace yuan::server::nas
         if (fields.empty()) {
             return std::nullopt;
         }
+
         NasUser user;
         user.id = fields.contains("id") ? fields.at("id") : std::string(user_id);
         user.username = fields.contains("username") ? fields.at("username") : "";
@@ -603,6 +635,7 @@ namespace yuan::server::nas
         if (fields.empty()) {
             return std::nullopt;
         }
+
         NasWebDavLockRecord lock;
         lock.token = fields.contains("token") ? fields.at("token") : std::string(token);
         lock.share_id = fields.contains("share_id") ? fields.at("share_id") : "";
@@ -622,6 +655,7 @@ namespace yuan::server::nas
         if (fields.empty()) {
             return std::nullopt;
         }
+
         NasAdminSession session;
         session.id = fields.contains("id") ? fields.at("id") : std::string(session_id);
         session.username = fields.contains("username") ? fields.at("username") : "";

@@ -19,6 +19,7 @@ namespace yuan::server::nas
             if (needle.empty() || haystack.size() < needle.size()) {
                 return false;
             }
+
             for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
                 bool match = true;
                 for (std::size_t j = 0; j < needle.size(); ++j) {
@@ -29,10 +30,12 @@ namespace yuan::server::nas
                         break;
                     }
                 }
+
                 if (match) {
                     return true;
                 }
             }
+
             return false;
         }
 
@@ -42,6 +45,7 @@ namespace yuan::server::nas
             if (!ua || ua->empty()) {
                 return false;
             }
+
             return contains_ci(*ua, "mozilla") ||
                    contains_ci(*ua, "chrome") ||
                    contains_ci(*ua, "safari") ||
@@ -56,10 +60,12 @@ namespace yuan::server::nas
             if (hash != std::string::npos) {
                 path.resize(hash);
             }
+
             const auto query = path.find('?');
             if (query != std::string::npos) {
                 path.resize(query);
             }
+
             return path;
         }
 
@@ -86,15 +92,16 @@ namespace yuan::server::nas
             return out;
         }
 
-        bool should_redirect_browser_to_login(const yuan::net::http::HttpRequest &req,
-                                              const NasHttpAuthOptions &options)
+        bool should_redirect_browser_to_login(const yuan::net::http::HttpRequest &req, const NasHttpAuthOptions &options)
         {
             if (!req.is_get() && !req.is_head()) {
                 return false;
             }
+
             if (!is_browser_request(req)) {
                 return false;
             }
+
             const auto raw_path = path_without_query(req.get_raw_url());
             return raw_path == options.mount_path ||
                    raw_path.rfind(options.mount_path + "/", 0) == 0;
@@ -108,8 +115,7 @@ namespace yuan::server::nas
     {
     }
 
-    yuan::net::http::MiddlewareResult NasHttpAuthMiddleware::process(yuan::net::http::HttpRequest *req,
-                                                                     yuan::net::http::HttpResponse *resp)
+    yuan::net::http::MiddlewareResult NasHttpAuthMiddleware::process(yuan::net::http::HttpRequest *req, yuan::net::http::HttpResponse *resp)
     {
         if (!req || !resp) {
             return yuan::net::http::MiddlewareResult::forbidden;
@@ -131,6 +137,7 @@ namespace yuan::server::nas
             resp->send();
             return yuan::net::http::MiddlewareResult::stop;
         }
+
         if (!auth_ || !auth_header || auth_header->empty()) {
             if (should_redirect_browser_to_login(*req, options_)) {
                 const auto target = path_without_query(req->get_raw_url());
@@ -170,8 +177,7 @@ namespace yuan::server::nas
         return req.is_get() || req.is_head() || req.is_propfind() || req.is_report() || req.is_search();
     }
 
-    bool NasHttpAuthMiddleware::enforce_share_acl(yuan::net::http::HttpRequest *req,
-                                                  yuan::net::http::HttpResponse *resp) const
+    bool NasHttpAuthMiddleware::enforce_share_acl(yuan::net::http::HttpRequest *req, yuan::net::http::HttpResponse *resp) const
     {
         if (!req || !resp || !options_.share_manager || !options_.metadata) {
             return true;
@@ -213,9 +219,7 @@ namespace yuan::server::nas
         return true;
     }
 
-    std::shared_ptr<yuan::net::http::HttpMiddleware> nas_basic_auth_middleware(
-        std::shared_ptr<NasAuthService> auth,
-        NasHttpAuthOptions options)
+    std::shared_ptr<yuan::net::http::HttpMiddleware> nas_basic_auth_middleware(std::shared_ptr<NasAuthService> auth, NasHttpAuthOptions options)
     {
         return std::make_shared<NasHttpAuthMiddleware>(std::move(auth), std::move(options));
     }

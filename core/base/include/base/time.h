@@ -24,9 +24,7 @@ namespace yuan::base::time
         {
             auto current = value.load(std::memory_order_relaxed);
             for (;;) {
-                const auto next = delta_ms >= 0
-                    ? current + static_cast<uint64_t>(delta_ms)
-                    : (current > static_cast<uint64_t>(-delta_ms) ? current - static_cast<uint64_t>(-delta_ms) : 0ULL);
+                const auto next = delta_ms >= 0 ? current + static_cast<uint64_t>(delta_ms) : (current > static_cast<uint64_t>(-delta_ms) ? current - static_cast<uint64_t>(-delta_ms) : 0ULL);
                 if (value.compare_exchange_weak(current, next, std::memory_order_relaxed)) {
                     return;
                 }
@@ -39,9 +37,9 @@ namespace yuan::base::time
         if (detail::steady_override_enabled_.load(std::memory_order_relaxed)) {
             return detail::steady_override_ms_.load(std::memory_order_relaxed);
         }
+
         const auto time_now = std::chrono::steady_clock::now();
-        return static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(time_now.time_since_epoch()).count());
+        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(time_now.time_since_epoch()).count());
     }
 
     inline uint64_t steady_now_us()
@@ -49,9 +47,9 @@ namespace yuan::base::time
         if (detail::steady_override_enabled_.load(std::memory_order_relaxed)) {
             return detail::steady_override_ms_.load(std::memory_order_relaxed) * 1000ULL;
         }
+
         const auto time_now = std::chrono::steady_clock::now();
-        return static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(time_now.time_since_epoch()).count());
+        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(time_now.time_since_epoch()).count());
     }
 
     inline uint64_t system_now_ms()
@@ -59,12 +57,11 @@ namespace yuan::base::time
         if (detail::system_override_enabled_.load(std::memory_order_relaxed)) {
             return detail::system_override_ms_.load(std::memory_order_relaxed);
         }
+
         const auto time_now = std::chrono::system_clock::now();
-        const auto now = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(time_now.time_since_epoch()).count());
+        const auto now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(time_now.time_since_epoch()).count());
         const auto offset = detail::system_offset_seconds_.load(std::memory_order_relaxed) * 1000LL;
-        return offset >= 0 ? now + static_cast<uint64_t>(offset)
-                           : (now > static_cast<uint64_t>(-offset) ? now - static_cast<uint64_t>(-offset) : 0ULL);
+        return offset >= 0 ? now + static_cast<uint64_t>(offset) : (now > static_cast<uint64_t>(-offset) ? now - static_cast<uint64_t>(-offset) : 0ULL);
     }
 
     inline uint64_t system_now_us()
