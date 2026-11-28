@@ -21,7 +21,17 @@ namespace yuan::mysql::proxy
             if (!mysql_error) {
                 return false;
             }
-            return mysql_error->code() == 2006 || mysql_error->code() == 2013;
+            switch (mysql_error->code()) {
+                case 2002: // CR_CONNECTION_ERROR
+                case 2003: // CR_CONN_HOST_ERROR
+                case 2006: // CR_SERVER_GONE_ERROR
+                case 2007: // CR_VERSION_ERROR
+                case 2013: // CR_SERVER_LOST
+                case 2055: // CR_SERVER_LOST_EXTENDED
+                    return true;
+                default:
+                    return false;
+            }
         }
     }
 
@@ -30,6 +40,7 @@ namespace yuan::mysql::proxy
         explicit State(DbWorkerOptions worker_options)
             : options(std::move(worker_options))
         {
+            reconnect_backoff = options.reconnect_initial_backoff;
         }
 
         ~State()
@@ -57,10 +68,12 @@ namespace yuan::mysql::proxy
                 }
                 stopping = true;
             }
+
             condition.notify_all();
             if (worker.joinable()) {
                 worker.join();
             }
+
             std::lock_guard lock(mutex);
             running = false;
         }
@@ -70,14 +83,24 @@ namespace yuan::mysql::proxy
         {
             auto promise = std::make_shared<std::promise<T>>();
             auto future = promise->get_future();
+            const auto deadline = std::chrono::steady_clock::now() + options.request_timeout;
             {
                 std::lock_guard lock(mutex);
                 if (stopping) {
-                    throw std::runtime_error("db worker is stopping");
+                    promise->set_exception(std::make_exception_ptr(std::runtime_error("db worker is stopping")));
+                    return future;
                 }
-                jobs.emplace([this, promise, sql = std::move(sql), track_query, fn = std::forward<Fn>(fn)]() mutable {
-                    execute_job<T>(std::move(sql), track_query, *promise, fn);
+
+                if (options.max_pending_jobs != 0 && jobs.size() >= options.max_pending_jobs) {
+                    stats_data.rejected_requests++;
+                    promise->set_exception(std::make_exception_ptr(std::runtime_error("db worker queue is full")));
+                    return future;
+                }
+
+                jobs.emplace([this, promise, sql = std::move(sql), track_query, deadline, fn = std::forward<Fn>(fn)]() mutable {
+                    execute_job<T>(std::move(sql), track_query, deadline, *promise, fn);
                 });
+
                 stats_data.max_pending_jobs = std::max(stats_data.max_pending_jobs, jobs.size());
             }
             condition.notify_one();
@@ -91,9 +114,10 @@ namespace yuan::mysql::proxy
             if (options.connect_on_start) {
                 try {
                     connection->connect();
+                    reconnect_backoff = options.reconnect_initial_backoff;
                 } catch (const std::exception &error) {
-                    std::lock_guard lock(mutex);
-                    stats_data.last_error = error.what();
+                    record_error(error.what());
+                    schedule_reconnect();
                 }
             }
 
@@ -101,10 +125,20 @@ namespace yuan::mysql::proxy
                 std::function<void()> job;
                 {
                     std::unique_lock lock(mutex);
-                    condition.wait(lock, [this] { return stopping || !jobs.empty(); });
+                    if (jobs.empty()) {
+                        const auto idle_wait = options.idle_ping_interval.count() > 0 ? options.idle_ping_interval : std::chrono::milliseconds(1000);
+                        condition.wait_for(lock, idle_wait, [this] { return stopping || !jobs.empty(); });
+                        if (jobs.empty() && !stopping) {
+                            lock.unlock();
+                            idle_ping();
+                            continue;
+                        }
+                    }
+
                     if (stopping && jobs.empty()) {
                         break;
                     }
+
                     job = std::move(jobs.front());
                     jobs.pop();
                 }
@@ -118,26 +152,30 @@ namespace yuan::mysql::proxy
         }
 
         template <typename T, typename Fn>
-        void execute_job(std::string sql, bool track_query, std::promise<T> &promise, Fn &fn)
+        void execute_job(std::string sql, bool track_query, std::chrono::steady_clock::time_point deadline, std::promise<T> &promise, Fn &fn)
         {
             const auto start_time = std::chrono::steady_clock::now();
             bool success = false;
             try {
+                if (options.request_timeout.count() > 0 && std::chrono::steady_clock::now() >= deadline) {
+                    throw std::runtime_error("db worker request deadline exceeded");
+                }
+
                 auto &db = active_connection();
                 if (options.reconnect_before_request) {
                     if (db.is_connected()) {
                         try {
+                            stats_increment([](DbWorkerStats &stats) { stats.ping_count++; });
                             db.ping();
                         } catch (const std::exception &error) {
+                            stats_increment([](DbWorkerStats &stats) { stats.ping_failures++; });
                             if (!is_connection_loss(error)) {
                                 throw;
                             }
                             close_connection();
                         }
                     }
-                    if (!db.is_connected()) {
-                        db.connect();
-                    }
+                    ensure_connected(db);
                 }
 
                 if constexpr (std::is_void_v<T>) {
@@ -158,6 +196,8 @@ namespace yuan::mysql::proxy
                 promise.set_exception(std::current_exception());
             }
 
+            last_activity = std::chrono::steady_clock::now();
+
             if (track_query) {
                 const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - start_time);
@@ -165,11 +205,86 @@ namespace yuan::mysql::proxy
             }
         }
 
+        void idle_ping()
+        {
+            if (options.idle_ping_interval.count() <= 0 ||
+                std::chrono::steady_clock::now() - last_activity < options.idle_ping_interval) {
+                return;
+            }
+            
+            try {
+                if (!connection) {
+                    connection.emplace(options.connection);
+                }
+
+                if (!connection->is_connected()) {
+                    ensure_connected(*connection);
+                    last_activity = std::chrono::steady_clock::now();
+                    return;
+                }
+
+                stats_increment([](DbWorkerStats &stats) { stats.ping_count++; });
+                connection->ping();
+                reconnect_backoff = options.reconnect_initial_backoff;
+            } catch (const std::exception &error) {
+                stats_increment([](DbWorkerStats &stats) { stats.ping_failures++; });
+                record_error(error.what());
+                close_connection();
+                schedule_reconnect();
+            }
+
+            last_activity = std::chrono::steady_clock::now();
+        }
+
+        void ensure_connected(Connection &db)
+        {
+            if (db.is_connected()) {
+                return;
+            }
+
+            const auto now = std::chrono::steady_clock::now();
+            if (now < next_reconnect) {
+                throw std::runtime_error("db connection is in reconnect backoff");
+            }
+
+            stats_increment([](DbWorkerStats &stats) { stats.reconnect_attempts++; });
+            try {
+                db.connect();
+                reconnect_backoff = options.reconnect_initial_backoff;
+                next_reconnect = {};
+            } catch (...) {
+                stats_increment([](DbWorkerStats &stats) { stats.reconnect_failures++; });
+                schedule_reconnect();
+                throw;
+            }
+        }
+
+        void schedule_reconnect()
+        {
+            const auto configured_initial = options.reconnect_initial_backoff.count() > 0 ? options.reconnect_initial_backoff : std::chrono::milliseconds(1);
+            const auto configured_max = options.reconnect_max_backoff.count() > 0 ? std::max(configured_initial, options.reconnect_max_backoff) : configured_initial;
+            const auto delay = reconnect_backoff.count() > 0 ? reconnect_backoff : configured_initial;
+            next_reconnect = std::chrono::steady_clock::now() + delay;
+            if (reconnect_backoff.count() == 0) {
+                reconnect_backoff = configured_initial;
+            } else {
+                reconnect_backoff = std::min(configured_max, reconnect_backoff * 2);
+            }
+        }
+
+        template <typename Fn>
+        void stats_increment(Fn &&fn)
+        {
+            std::lock_guard lock(mutex);
+            fn(stats_data);
+        }
+
         void record_query(std::string sql, std::chrono::milliseconds elapsed, bool success)
         {
             if (sql.empty()) {
                 return;
             }
+
             const auto elapsed_ms = static_cast<std::uint64_t>(elapsed.count());
             const bool slow = elapsed >= options.slow_query_threshold;
             std::string error;
@@ -182,11 +297,13 @@ namespace yuan::mysql::proxy
                 } else {
                     stats_data.failed_requests++;
                 }
+
                 stats_data.total_elapsed_ms += elapsed_ms;
                 stats_data.max_elapsed_ms = std::max(stats_data.max_elapsed_ms, elapsed_ms);
                 if (stats_data.min_elapsed_ms == 0 || elapsed_ms < stats_data.min_elapsed_ms) {
                     stats_data.min_elapsed_ms = elapsed_ms;
                 }
+
                 if (slow) {
                     stats_data.slow_requests++;
                     stats_data.last_slow_sql = sql;
@@ -219,6 +336,7 @@ namespace yuan::mysql::proxy
             if (!connection) {
                 return;
             }
+
             try {
                 connection->close();
             } catch (...) {
@@ -234,6 +352,9 @@ namespace yuan::mysql::proxy
         bool running = false;
         bool stopping = false;
         DbWorkerStats stats_data;
+        std::chrono::steady_clock::time_point last_activity = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point next_reconnect{};
+        std::chrono::milliseconds reconnect_backoff{100};
     };
 
     DbWorker::DbWorker(DbWorkerOptions options) : state_(std::make_unique<State>(std::move(options)))
@@ -302,6 +423,7 @@ namespace yuan::mysql::proxy
                 } else {
                     connection.execute(sql, params);
                 }
+
                 std::uint64_t affected_rows = 0;
                 try {
                     affected_rows = connection.affected_rows();
@@ -358,7 +480,9 @@ namespace yuan::mysql::proxy
         if (options_.workers.empty()) {
             throw std::invalid_argument("db shard router requires at least one worker");
         }
+
         workers_.reserve(options_.workers.size());
+
         for (const DbWorkerOptions &worker_options : options_.workers) {
             workers_.emplace_back(worker_options);
         }
@@ -428,10 +552,17 @@ namespace yuan::mysql::proxy
                 (stats.total.min_elapsed_ms == 0 || worker_stats.min_elapsed_ms < stats.total.min_elapsed_ms)) {
                 stats.total.min_elapsed_ms = worker_stats.min_elapsed_ms;
             }
+
             stats.total.max_pending_jobs = std::max(stats.total.max_pending_jobs, worker_stats.max_pending_jobs);
+            stats.total.rejected_requests += worker_stats.rejected_requests;
+            stats.total.ping_count += worker_stats.ping_count;
+            stats.total.ping_failures += worker_stats.ping_failures;
+            stats.total.reconnect_attempts += worker_stats.reconnect_attempts;
+            stats.total.reconnect_failures += worker_stats.reconnect_failures;
             if (!worker_stats.last_error.empty()) {
                 stats.total.last_error = worker_stats.last_error;
             }
+
             if (!worker_stats.last_slow_sql.empty()) {
                 stats.total.last_slow_sql = worker_stats.last_slow_sql;
             }
@@ -452,6 +583,7 @@ namespace yuan::mysql::proxy
         if (!mapper_) {
             throw std::invalid_argument("record repository requires a schema mapper");
         }
+
         if (!router_) {
             throw std::invalid_argument("record repository requires a shard router");
         }

@@ -157,8 +157,9 @@ int main(int argc, char **argv)
         }
 
         const auto result = worker.query("SELECT @yuan_mysql_proxy_smoke").get();
-        if (result.row_count() != 1 || result.column_count() != 1 || !result.rows()[0][0] ||
-            *result.rows()[0][0] != "db-proxy") {
+            if (result.row_count() != 1 || result.column_count() != 1 ||
+                !std::holds_alternative<std::string>(result.rows()[0][0]) ||
+                std::get<std::string>(result.rows()[0][0]) != "db-proxy") {
             std::cerr << "unexpected db proxy smoke query result\n";
             return 1;
         }
@@ -168,8 +169,9 @@ int main(int argc, char **argv)
         }).get();
 
         const auto tx_result = worker.query("SELECT @yuan_mysql_proxy_tx").get();
-        if (tx_result.row_count() != 1 || tx_result.column_count() != 1 || !tx_result.rows()[0][0] ||
-            *tx_result.rows()[0][0] != "committed") {
+            if (tx_result.row_count() != 1 || tx_result.column_count() != 1 ||
+                !std::holds_alternative<std::string>(tx_result.rows()[0][0]) ||
+                std::get<std::string>(tx_result.rows()[0][0]) != "committed") {
             std::cerr << "unexpected db proxy transaction result\n";
             return 1;
         }
@@ -232,8 +234,10 @@ int main(int argc, char **argv)
 
         const auto router_result0 = router.query(0, "SELECT @yuan_mysql_router_smoke").get();
         const auto router_result1 = router.query(1, "SELECT @yuan_mysql_router_smoke").get();
-        if (!router_result0.rows()[0][0] || *router_result0.rows()[0][0] != "router-0" ||
-            !router_result1.rows()[0][0] || *router_result1.rows()[0][0] != "router-1") {
+        if (!std::holds_alternative<std::string>(router_result0.rows()[0][0]) ||
+            std::get<std::string>(router_result0.rows()[0][0]) != "router-0" ||
+            !std::holds_alternative<std::string>(router_result1.rows()[0][0]) ||
+            std::get<std::string>(router_result1.rows()[0][0]) != "router-1") {
             std::cerr << "unexpected db shard router query result\n";
             return 1;
         }
@@ -308,12 +312,13 @@ int main(int argc, char **argv)
             const auto rollback_count = router.query(0,
                 "SELECT COUNT(*) FROM yuan_mysql_repository_smoke WHERE id = ? AND bucket_id = ?",
                 {std::uint64_t{99}, std::uint64_t{0}}).get();
-            if (rollback_count.row_count() != 1 || !rollback_count.rows()[0][0] || *rollback_count.rows()[0][0] != "0") {
+            if (rollback_count.row_count() != 1 || !std::holds_alternative<std::string>(rollback_count.rows()[0][0]) ||
+                std::get<std::string>(rollback_count.rows()[0][0]) != "0") {
                 std::cerr << "unexpected db proxy transaction rollback result\n";
                 return 1;
             }
 
-            yuan::mysql::proxy::RecordRepository repository({&repository_mapper, &router, false});
+            yuan::mysql::proxy::RecordRepository repository({&repository_mapper, &router});
             const yuan::mysql::orm::Record repository_record{
                 "yuan_mysql_repository_smoke",
                 1,
@@ -339,15 +344,19 @@ int main(int argc, char **argv)
             repository.update_by_primary_key(0, repository_update_record).get();
 
             const auto repository_select = repository.select_by_primary_key(0, repository_update_record, {"label", "level"}, 1).get();
-            if (repository_select.row_count() != 1 || !repository_select.rows()[0][0] ||
-                *repository_select.rows()[0][0] != "updated" || !repository_select.rows()[0][1] ||
-                *repository_select.rows()[0][1] != "2") {
+            if (repository_select.row_count() != 1 ||
+                !std::holds_alternative<std::string>(repository_select.rows()[0][0]) ||
+                std::get<std::string>(repository_select.rows()[0][0]) != "updated" ||
+                !std::holds_alternative<std::string>(repository_select.rows()[0][1]) ||
+                std::get<std::string>(repository_select.rows()[0][1]) != "2") {
                 std::cerr << "unexpected record repository select result\n";
                 return 1;
             }
 
             const auto repository_count = repository.select_count_by_primary_key(0, repository_update_record).get();
-            if (repository_count.row_count() != 1 || !repository_count.rows()[0][0] || *repository_count.rows()[0][0] != "1") {
+            if (repository_count.row_count() != 1 ||
+                !std::holds_alternative<std::string>(repository_count.rows()[0][0]) ||
+                std::get<std::string>(repository_count.rows()[0][0]) != "1") {
                 std::cerr << "unexpected record repository count result\n";
                 return 1;
             }

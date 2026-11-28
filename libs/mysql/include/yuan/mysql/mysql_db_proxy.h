@@ -33,6 +33,11 @@ namespace yuan::mysql::proxy
         std::string name;
         ConnectionOptions connection;
         std::chrono::milliseconds slow_query_threshold{600};
+        std::size_t max_pending_jobs = 1024;
+        std::chrono::milliseconds request_timeout{30000};
+        std::chrono::milliseconds idle_ping_interval{30000};
+        std::chrono::milliseconds reconnect_initial_backoff{100};
+        std::chrono::milliseconds reconnect_max_backoff{5000};
         bool connect_on_start = true;
         bool reconnect_before_request = true;
         DbQueryEventCallback on_query;
@@ -54,6 +59,11 @@ namespace yuan::mysql::proxy
         std::uint64_t max_elapsed_ms = 0;
         std::uint64_t min_elapsed_ms = 0;
         std::size_t max_pending_jobs = 0;
+        std::uint64_t rejected_requests = 0;
+        std::uint64_t ping_count = 0;
+        std::uint64_t ping_failures = 0;
+        std::uint64_t reconnect_attempts = 0;
+        std::uint64_t reconnect_failures = 0;
         std::string last_error;
         std::string last_slow_sql;
     };

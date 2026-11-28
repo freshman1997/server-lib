@@ -48,7 +48,8 @@ if(EXISTS "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/CMakeLists.txt")
     # Keep compiler-specific fixes out of the checked-out third-party source.
     set(_yuan_mysql_source_dir "${CMAKE_BINARY_DIR}/_deps/mysql-client-source")
     file(REMOVE_RECURSE "${_yuan_mysql_source_dir}")
-    file(COPY "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/" DESTINATION "${_yuan_mysql_source_dir}")
+    file(COPY "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/" DESTINATION "${_yuan_mysql_source_dir}"
+        PATTERN ".git" EXCLUDE)
 
     set(_yuan_mysql_build_dir "${CMAKE_BINARY_DIR}/_deps/mysql-client-build")
     set(_yuan_mysql_install_dir "${CMAKE_BINARY_DIR}/_deps/mysql-client-install")
@@ -161,6 +162,7 @@ if(EXISTS "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/CMakeLists.txt")
 
         if(MINGW)
             list(APPEND _yuan_mysql_cmake_args
+                -DYUAN_MYSQL_STATIC_OPENSSL=ON
                 "-DCMAKE_EXE_LINKER_FLAGS=-lws2_32 -lwsock32 -lcrypt32 -lbcrypt -ladvapi32 -luser32"
                 "-DCMAKE_SHARED_LINKER_FLAGS=-lws2_32 -lwsock32 -lcrypt32 -lbcrypt -ladvapi32 -luser32"
                 "-DCMAKE_MODULE_LINKER_FLAGS=-lws2_32 -lwsock32 -lcrypt32 -lbcrypt -ladvapi32 -luser32")
@@ -168,13 +170,13 @@ if(EXISTS "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/CMakeLists.txt")
     endif()
 
     if(_yuan_mysql_is_server_source AND MINGW)
-        set(_yuan_mysql_patch_command
-            ${CMAKE_COMMAND}
-            -DMYSQL_SOURCE_DIR=${_yuan_mysql_source_dir}
-            -P ${CMAKE_CURRENT_LIST_DIR}/cmake/patch_mysql_server_mingw.cmake)
-    else()
-        set(_yuan_mysql_patch_command "")
+        # Apply after each staged copy: ExternalProject's patch stamp may
+        # otherwise skip patches when the parent project is reconfigured.
+        set(MYSQL_SOURCE_DIR "${_yuan_mysql_source_dir}")
+        include("${CMAKE_CURRENT_LIST_DIR}/cmake/patch_mysql_server_mingw.cmake")
+        unset(MYSQL_SOURCE_DIR)
     endif()
+    set(_yuan_mysql_patch_command "")
 
     set(_yuan_mysql_library_candidates
         "${_yuan_mysql_build_dir}/archive_output_directory/${CMAKE_STATIC_LIBRARY_PREFIX}mysqlclient${CMAKE_STATIC_LIBRARY_SUFFIX}"

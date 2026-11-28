@@ -975,7 +975,6 @@ namespace
                 cfg.listen_options.iocp_worker_count = worker_count;
             }
             auto service = std::make_unique<yuan::server::HttpService>(port, cfg);
-            service->set_admin_dashboard_enabled(false);
 
             yuan::app::RuntimeContext context;
             context.app_name = "http-worker-pool-benchmark";
@@ -1069,7 +1068,6 @@ namespace
                 cfg.enable_cors = false;
                 cfg.enable_keep_alive = true;
                 auto service = std::make_unique<yuan::server::HttpService>(port, cfg);
-                service->set_admin_dashboard_enabled(false);
 
                 yuan::app::RuntimeContext context;
                 context.app_name = "http-worker-pool-benchmark";

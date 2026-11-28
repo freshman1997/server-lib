@@ -17,6 +17,11 @@ yuan_add_server_service_library(ServerServiceBitTorrent
 )
 target_link_libraries(ServerServiceBitTorrent PUBLIC ServerProxy BitTorrentProto)
 
+yuan_add_server_service_library(ServerServiceBitTorrentHttpAdmin
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/bit_torrent/bit_torrent_http_admin.cpp"
+)
+target_link_libraries(ServerServiceBitTorrentHttpAdmin PUBLIC ServerProxy HttpProto ServerServiceBitTorrent)
+
 yuan_add_server_service_library(ServerServiceDns
     "${CMAKE_CURRENT_SOURCE_DIR}/src/dns/dns_service.cpp"
 )
@@ -25,7 +30,7 @@ target_link_libraries(ServerServiceDns PUBLIC ServerProxy DnsProto)
 yuan_add_server_service_library(ServerServiceHttp
     "${CMAKE_CURRENT_SOURCE_DIR}/src/http/http_service.cpp"
 )
-target_link_libraries(ServerServiceHttp PUBLIC ServerProxy HttpProto ServerServiceBitTorrent)
+target_link_libraries(ServerServiceHttp PUBLIC ServerProxy HttpProto)
 
 yuan_add_server_service_library(ServerServiceMqtt
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mqtt/mqtt_service.cpp"

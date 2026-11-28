@@ -16,6 +16,7 @@ GTAGS
 *.s
 *.pc
 *.cmake
+!libs/mysql/cmake/*.cmake
 *.obj
 *.so
 *.dll

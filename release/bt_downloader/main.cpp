@@ -2,6 +2,7 @@
 #include "bit_torrent/bit_torrent_service.h"
 #include "bootstrap.h"
 #include "http/http_service.h"
+#include "dashboard.h"
 
 #include "nlohmann/json.hpp"
 
@@ -220,7 +221,12 @@ int main(int argc, char **argv)
 
     yuan::app::Application application(context);
 
+    std::unique_ptr<yuan::server::DownloaderDashboard> dashboard;
     auto http_service = std::make_shared<yuan::server::HttpService>(cfg.admin_port, http_config);
+    http_service->set_server_configurator([&application, &dashboard](yuan::server::HttpService &service) {
+        dashboard = std::make_unique<yuan::server::DownloaderDashboard>(service.server(), application.context());
+        return dashboard->init();
+    });
     if (!application.add_typed_service<yuan::server::HttpService>(
             "http",
             http_service,
@@ -257,6 +263,9 @@ int main(int argc, char **argv)
 
     yuan::app::Bootstrap bootstrap(application);
     if (!bootstrap.run()) {
+        if (dashboard) {
+            dashboard->stop();
+        }
         std::cerr << "bootstrap run failed\n";
         return 1;
     }
@@ -271,6 +280,9 @@ int main(int argc, char **argv)
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
 
+    if (dashboard) {
+        dashboard->stop();
+    }
     bootstrap.shutdown();
     return 0;
 }

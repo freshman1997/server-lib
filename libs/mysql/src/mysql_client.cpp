@@ -275,6 +275,7 @@ namespace yuan::mysql
                 throw MysqlError(0, "HY000", "mysql_init failed");
             }
         }
+
         connected_ = false;
         apply_options();
 
@@ -285,6 +286,7 @@ namespace yuan::mysql
         if (!ret) {
             throw_last_error("connect");
         }
+        
         connected_ = true;
     }
 
@@ -409,6 +411,7 @@ namespace yuan::mysql
         if (last_statement_affected_rows_) {
             return *last_statement_affected_rows_;
         }
+
         const my_ulonglong value = mysql_affected_rows(mysql_);
         if (value == static_cast<my_ulonglong>(-1)) {
             if (mysql_errno(mysql_) == 0) {
@@ -416,6 +419,7 @@ namespace yuan::mysql
             }
             throw_last_error("affected rows");
         }
+
         return static_cast<std::uint64_t>(value);
     }
 
@@ -446,17 +450,21 @@ namespace yuan::mysql
             unsigned int timeout = *options_.connect_timeout_seconds;
             mysql_options(mysql_, MYSQL_OPT_CONNECT_TIMEOUT, &timeout);
         }
+
         if (options_.read_timeout_seconds) {
             unsigned int timeout = *options_.read_timeout_seconds;
             mysql_options(mysql_, MYSQL_OPT_READ_TIMEOUT, &timeout);
         }
+
         if (options_.write_timeout_seconds) {
             unsigned int timeout = *options_.write_timeout_seconds;
             mysql_options(mysql_, MYSQL_OPT_WRITE_TIMEOUT, &timeout);
         }
+
         if (options_.charset) {
             mysql_options(mysql_, MYSQL_SET_CHARSET_NAME, options_.charset->c_str());
         }
+
         if (options_.ssl_mode) {
             apply_ssl_mode(mysql_, *options_.ssl_mode);
         }
@@ -507,6 +515,7 @@ namespace yuan::mysql
         if (!stmt_) {
             throw MysqlError(0, "HY000", "mysql_stmt_init failed");
         }
+
         if (mysql_stmt_prepare(stmt_, sql.data(), static_cast<unsigned long>(sql.size())) != 0) {
             throw_last_error("prepare");
         }
@@ -540,9 +549,11 @@ namespace yuan::mysql
         if (!bound_params.binds.empty() && mysql_stmt_bind_param(stmt_, bound_params.binds.data()) != 0) {
             throw_last_error("bind statement parameters");
         }
+
         if (mysql_stmt_execute(stmt_) != 0) {
             throw_last_error("execute statement");
         }
+
         if (mysql_stmt_field_count(stmt_) != 0) {
             if (mysql_stmt_store_result(stmt_) != 0) {
                 throw_last_error("store statement result");
@@ -558,12 +569,15 @@ namespace yuan::mysql
         if (!bound_params.binds.empty() && mysql_stmt_bind_param(stmt_, bound_params.binds.data()) != 0) {
             throw_last_error("bind statement parameters");
         }
+
         if (mysql_stmt_execute(stmt_) != 0) {
             throw_last_error("query statement");
         }
+
         if (mysql_stmt_store_result(stmt_) != 0) {
             throw_last_error("store statement result");
         }
+
         return read_result();
     }
 
@@ -632,6 +646,7 @@ namespace yuan::mysql
             field_types.emplace_back(fields[i].type);
             field_flags.emplace_back(fields[i].flags);
         }
+
         mysql_free_result(metadata);
 
         std::vector<MYSQL_BIND> binds(field_count);
@@ -660,6 +675,7 @@ namespace yuan::mysql
             if (status == MYSQL_NO_DATA) {
                 break;
             }
+
             if (status == 1) {
                 throw_last_error("fetch statement result");
             }

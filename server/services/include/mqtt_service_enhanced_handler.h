@@ -1,6 +1,0 @@
-#ifndef __SERVER_MQTT_SERVICE_ENHANCED_HANDLER_COMPAT_H__
-#define __SERVER_MQTT_SERVICE_ENHANCED_HANDLER_COMPAT_H__
-
-#include "mqtt/mqtt_service_enhanced_handler.h"
-
-#endif

@@ -480,7 +480,6 @@ int main()
     config.enable_keep_alive = false;
     config.write_timeout_ms = 1000;
     yuan::server::HttpService service(proxy_port, config);
-    service.set_admin_dashboard_enabled(false);
     service.set_server_configurator([backend_port](yuan::server::HttpService &svc) {
         auto *proxy = svc.server().ensure_proxy();
         if (!proxy) {

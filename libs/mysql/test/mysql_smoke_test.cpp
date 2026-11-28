@@ -15,8 +15,10 @@ int main(int argc, char **argv)
         connection.execute("SET @yuan_mysql_smoke = ?", {yuan::mysql::string_value("mysql-client")});
 
         const auto result = connection.query("SELECT @yuan_mysql_smoke");
-        if (result.row_count() != 1 || result.column_count() != 1 || !result.rows()[0][0] ||
-            *result.rows()[0][0] != "mysql-client") {
+        const auto &value = result.rows()[0][0];
+        if (result.row_count() != 1 || result.column_count() != 1 ||
+            !std::holds_alternative<std::string>(value) ||
+            std::get<std::string>(value) != "mysql-client") {
             std::cerr << "unexpected smoke test result\n";
             return 1;
         }

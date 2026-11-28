@@ -23,8 +23,9 @@ namespace
         co_await transaction.commit_async();
 
         const auto result = co_await connection.query_async("SELECT @yuan_mysql_async_smoke");
-        if (result.row_count() != 1 || result.column_count() != 1 || !result.rows()[0][0] ||
-            *result.rows()[0][0] != "mysql-worker") {
+        if (result.row_count() != 1 || result.column_count() != 1 ||
+            !std::holds_alternative<std::string>(result.rows()[0][0]) ||
+            std::get<std::string>(result.rows()[0][0]) != "mysql-worker") {
             std::cerr << "unexpected async smoke test result\n";
             co_return 1;
         }
@@ -41,9 +42,16 @@ int main(int argc, char **argv)
         yuan::net::EventLoop loop(&poller, &timer_manager);
         yuan::coroutine::RuntimeView runtime(&loop, &timer_manager);
 
-        const int result = yuan::coroutine::sync_wait(
+        const auto task_result = yuan::coroutine::sync_wait(
             runtime,
             run_async_smoke(runtime, yuan::mysql::test::parse_connection_options(argc, argv)));
+        if (!task_result || !task_result.value) {
+            if (task_result.error) {
+                std::rethrow_exception(task_result.error);
+            }
+            return EXIT_FAILURE;
+        }
+        const int result = *task_result.value;
         if (result != 0) {
             return result;
         }

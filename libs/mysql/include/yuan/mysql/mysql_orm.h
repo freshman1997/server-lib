@@ -1,7 +1,7 @@
 #ifndef YUAN_MYSQL_MYSQL_ORM_H
 #define YUAN_MYSQL_MYSQL_ORM_H
 
-#include "yuan/mysql/mysql_client.h"
+#include "mysql_client.h"
 
 #include <functional>
 #include <optional>

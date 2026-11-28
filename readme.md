@@ -72,4 +72,21 @@ git submodule update  --init --progress
         ``` 
         即可完成编译
 
+### 构建脚本与 YuanMysql
+
+根目录 `build.sh` / `build_release.sh` 和 `build.ps1` / `build_release.ps1` 分别提供 Debug / Release 构建入口，默认设置 `YUAN_ENABLE_MYSQL=ON`，构建 YuanMysql 及源码 MySQL client。支持 `BUILD_DIR`、`JOBS`、`YUAN_BUILD_SHARED_LIBS`、`YUAN_ENABLE_MYSQL` 环境变量。
+
+```sh
+./build_release.sh --target YuanMysql
+YUAN_ENABLE_MYSQL=OFF ./build.sh
+```
+
+```powershell
+./build_release.ps1 -Target YuanMysql -Jobs 8
+./build.ps1 -EnableMysql OFF
+./build_release.ps1 -Target YuanMysql -CMakeArgs '-G', 'MinGW Makefiles'
+```
+
+PowerShell 入口在 MinGW 静态 OpenSSL 库尚未生成时调用 `build_openssl.sh`，此时需要 Bash 和对应的 OpenSSL 编译工具链；库已存在时直接使用。已有构建目录需沿用相同的 CMake generator 和编译器。
+
 
