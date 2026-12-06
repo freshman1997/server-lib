@@ -34,7 +34,7 @@ public:
                 SSL_CTX_check_private_key(ctx_.get()) != 1) {
                 set_error(error, "server certificate initialization failed"); return false;
             }
-            if (options.verify_peer) {
+            if (options.verify_peer && (!options.trust_store.empty() || options.require_client_certificate)) {
                 SSL_CTX_set_verify(ctx_.get(), options.require_client_certificate
                     ? SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT : SSL_VERIFY_PEER, nullptr);
                 const bool loaded = options.trust_store.empty()
