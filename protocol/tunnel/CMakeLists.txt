@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.12)
+project(TunnelProto)
+
+option(YUAN_TUNNEL_ENABLE_OPENSSL "Build OpenSSL secure channel support" ON)
+
+add_library(TunnelProto src/tunnel_frame.cpp)
+target_compile_features(TunnelProto PUBLIC cxx_std_20)
+target_include_directories(TunnelProto PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+
+if (YUAN_TUNNEL_ENABLE_OPENSSL)
+    set(YUAN_TUNNEL_OPENSSL_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../third_party/openssl-3.4.0" CACHE PATH
+        "OpenSSL root used by TunnelProto")
+    target_sources(TunnelProto PRIVATE src/secure_channel.cpp)
+    target_compile_definitions(TunnelProto PUBLIC YUAN_TUNNEL_HAS_OPENSSL=1)
+    target_include_directories(TunnelProto PUBLIC "${YUAN_TUNNEL_OPENSSL_ROOT}/include")
+    target_link_directories(TunnelProto PUBLIC "${YUAN_TUNNEL_OPENSSL_ROOT}")
+    if (WIN32)
+        target_link_libraries(TunnelProto PUBLIC ssl crypto ws2_32 crypt32)
+    else()
+        target_link_libraries(TunnelProto PUBLIC ssl crypto dl pthread)
+    endif()
+else()
+    target_compile_definitions(TunnelProto PUBLIC YUAN_TUNNEL_HAS_OPENSSL=0)
+endif()
