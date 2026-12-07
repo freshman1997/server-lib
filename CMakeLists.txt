@@ -135,6 +135,7 @@ add_subdirectory(protocol/tunnel)
 add_subdirectory(protocol/stun)
 add_subdirectory(protocol/quic)
 add_subdirectory(protocol/udp_socket)
+add_subdirectory(protocol/tcp_socket)
 add_subdirectory(protocol/rtsp)
 
 if (YUAN_ENABLE_SSH)

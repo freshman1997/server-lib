@@ -10,8 +10,9 @@ target_include_directories(TunnelProto PUBLIC
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 
 if (YUAN_TUNNEL_ENABLE_OPENSSL)
-    set(YUAN_TUNNEL_OPENSSL_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../third_party/openssl-3.5.6" CACHE PATH
-        "OpenSSL root used by TunnelProto")
+    get_filename_component(YUAN_TUNNEL_SERVER_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+    set(YUAN_TUNNEL_OPENSSL_ROOT "${YUAN_TUNNEL_SERVER_ROOT}/third_party/openssl-3.5.6" CACHE PATH
+        "OpenSSL root used by TunnelProto" FORCE)
     target_sources(TunnelProto PRIVATE src/secure_channel.cpp)
     target_compile_definitions(TunnelProto PUBLIC YUAN_TUNNEL_HAS_OPENSSL=1)
     target_include_directories(TunnelProto PUBLIC "${YUAN_TUNNEL_OPENSSL_ROOT}/include")
