@@ -84,6 +84,19 @@ public:
         if (received == 0) return PollResult::closed;
         packet.assign(buffer.begin(), buffer.begin() + received); return PollResult::received;
     }
+    bool build_initial_packet(std::vector<uint8_t> &packet, std::string *error) override {
+        packet.clear();
+        if (phase_ != ConnectionPhase::quic_initializing && phase_ != ConnectionPhase::handshaking) {
+            if (error) *error = "QUIC connection is not initializing";
+            return false;
+        }
+#if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+        if (error) *error = "ngtcp2 Initial packet callback path is pending TLS integration";
+#else
+        if (error) *error = "QUIC Initial packet unavailable without linkable ngtcp2 and TLS backend";
+#endif
+        phase_ = ConnectionPhase::failed; state_ = State::failed; return false;
+    }
     uint16_t local_port() const noexcept override { return local_port_; }
     ConnectionPhase connection_phase() const noexcept override { return phase_; }
     void close() noexcept override {

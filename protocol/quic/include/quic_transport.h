@@ -26,6 +26,7 @@ public:
     virtual bool connect(std::string *error = nullptr) = 0;
     virtual Backend backend() const noexcept = 0;
     virtual PollResult poll(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
+    virtual bool build_initial_packet(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
     virtual uint16_t local_port() const noexcept = 0;
     virtual ConnectionPhase connection_phase() const noexcept = 0;
     virtual bool open_stream(uint64_t &stream_id, std::string *error = nullptr) = 0;
