@@ -36,8 +36,8 @@ TODO 协议 bit_torrent, dns  <br/><br/><br/>
 ```sh
 git submodule update  --init --progress 
 ``` 
-拉子模块，完成到 ``` third_party/openssl-3.4.0 ``` 切换到 origin/openssl-3.4 分支 ``` git checkout origin/openssl-3.4 ```
-* 需要先编译 ``` third_party/openssl-3.4.0 ``` 下面的 openssl 3.4.0 <br/>
+拉子模块，OpenSSL 使用 ``` third_party/openssl-3.5.6 ``` 的 OpenSSL 3.5.6 tag。
+* 需要先编译 ``` third_party/openssl-3.5.6 ``` 下面的 OpenSSL 3.5.6 <br/>
     1. windows 下使用vs编译工具，管理员模式打开编译命令行，
         ```powershell 
         perl Configure VC-WIN64A no-shared no-ASM 
@@ -47,7 +47,7 @@ git submodule update  --init --progress
         nmake 
         ```
 
-    2. 使用mingw编译，需要安装 ```msys2```，安装了必要的gcc，g++，make工具链后，进到``` third_party/openssl-3.4.0 ```目录下，
+    2. 使用mingw编译，需要安装 ```msys2```，安装了必要的gcc，g++，make工具链后，进到``` third_party/openssl-3.5.6 ```目录下，
         ```sh 
         ./build.sh 
         ```

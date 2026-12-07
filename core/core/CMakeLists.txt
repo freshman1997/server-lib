@@ -14,7 +14,7 @@ if(YUAN_ENABLE_TRACY)
     target_link_libraries(Core PUBLIC Tracy::TracyClient)
 endif()
 
-target_link_directories(Core PUBLIC ../../third_party/openssl-3.4.0)
+target_link_directories(Core PUBLIC ../../third_party/openssl-3.5.6)
 
 if(UNIX OR APPLE)
     target_link_libraries(Core PUBLIC CoreBase kcp ssl crypto dl -pthread Logger)
@@ -27,5 +27,5 @@ endif()
 target_include_directories(Core PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../../third_party/kcp>"
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../../third_party/openssl-3.4.0/include>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../../third_party/openssl-3.5.6/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")

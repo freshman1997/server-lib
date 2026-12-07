@@ -71,9 +71,9 @@ if(EXISTS "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/CMakeLists.txt")
 
     if(NOT YUAN_MYSQL_OPENSSL_SOURCE_DIR)
         foreach(_yuan_mysql_openssl_candidate IN ITEMS
-            "${CMAKE_SOURCE_DIR}/third_party/openssl-3.4.0"
+            "${CMAKE_SOURCE_DIR}/third_party/openssl-3.5.6"
             "${CMAKE_SOURCE_DIR}/third_party/openssl"
-            "${CMAKE_SOURCE_DIR}/../openssl-3.4.0"
+            "${CMAKE_SOURCE_DIR}/../openssl-3.5.6"
             "${CMAKE_SOURCE_DIR}/../openssl")
             if(EXISTS "${_yuan_mysql_openssl_candidate}/include/openssl/ssl.h" AND
                EXISTS "${_yuan_mysql_openssl_candidate}/${CMAKE_STATIC_LIBRARY_PREFIX}ssl${CMAKE_STATIC_LIBRARY_SUFFIX}" AND
@@ -99,7 +99,7 @@ if(EXISTS "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/CMakeLists.txt")
         if(NOT YUAN_MYSQL_OPENSSL_SOURCE_DIR)
             message(FATAL_ERROR
                 "MySQL Server source builds require OpenSSL. Configure "
-                "-DYUAN_MYSQL_OPENSSL_SOURCE_DIR=/path/to/openssl or provide third_party/openssl-3.4.0")
+                "-DYUAN_MYSQL_OPENSSL_SOURCE_DIR=/path/to/openssl or provide third_party/openssl-3.5.6")
         endif()
 
         set(_yuan_mysql_openssl_stage_dir "${CMAKE_BINARY_DIR}/_deps/openssl-for-mysql")

@@ -4,8 +4,8 @@
 [submodule "third_party/kcp"]
 	path = third_party/kcp
 	url = https://github.com/skywind3000/kcp
-[submodule "third_party/openssl-3.4.0"]
-	path = third_party/openssl-3.4.0
+[submodule "third_party/openssl-3.5.6"]
+	path = third_party/openssl-3.5.6
 	url = https://github.com/openssl/openssl
 [submodule "third_party/fmt"]
 	path = third_party/fmt

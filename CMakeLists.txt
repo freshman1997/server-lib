@@ -70,7 +70,7 @@ include_directories(
     third_party/json/include/
     third_party/kcp/
     third_party/brotli/c/include/
-    third_party/openssl-3.4.0/include/
+    third_party/openssl-3.5.6/include/
     third_party/fmt/include/
 )
 

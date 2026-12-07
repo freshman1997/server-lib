@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENSSL_DIR="${ROOT_DIR}/third_party/openssl-3.4.0"
+OPENSSL_DIR="${ROOT_DIR}/third_party/openssl-3.5.6"
 LIBSSL_A="${OPENSSL_DIR}/libssl.a"
 LIBCRYPTO_A="${OPENSSL_DIR}/libcrypto.a"
 JOBS="${JOBS:-8}"
