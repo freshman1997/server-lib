@@ -8,11 +8,13 @@
 namespace yuan::net::quic {
 
 enum class State { disabled, configured, connecting, connected, failed };
+enum class Backend { none, ngtcp2_core, ngtcp2_openssl };
 
 struct Options {
     std::string server_name;
     uint16_t port = 4433;
     bool verify_peer = true;
+    uint16_t local_port = 0;
 };
 
 class Transport {
@@ -20,6 +22,7 @@ public:
     virtual ~Transport() = default;
     virtual bool configure(const Options &options, std::string *error = nullptr) = 0;
     virtual bool connect(std::string *error = nullptr) = 0;
+    virtual Backend backend() const noexcept = 0;
     virtual bool open_stream(uint64_t &stream_id, std::string *error = nullptr) = 0;
     virtual bool write(uint64_t stream_id, const std::vector<uint8_t> &data, std::string *error = nullptr) = 0;
     virtual State state() const noexcept = 0;

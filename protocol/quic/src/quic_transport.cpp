@@ -1,5 +1,12 @@
 #include "quic_transport.h"
 
+#ifndef YUAN_QUIC_HAS_NGTCP2
+#define YUAN_QUIC_HAS_NGTCP2 0
+#endif
+#ifndef YUAN_QUIC_HAS_OPENSSL_BACKEND
+#define YUAN_QUIC_HAS_OPENSSL_BACKEND 0
+#endif
+
 #if YUAN_QUIC_HAS_NGTCP2
 #include <ngtcp2/ngtcp2.h>
 #endif
@@ -25,6 +32,15 @@ public:
     bool open_stream(uint64_t &, std::string *error) override { if (error) *error = "QUIC connection is not established"; return false; }
     bool write(uint64_t, const std::vector<uint8_t> &, std::string *error) override { if (error) *error = "QUIC connection is not established"; return false; }
     State state() const noexcept override { return state_; }
+    Backend backend() const noexcept override {
+#if YUAN_QUIC_HAS_OPENSSL_BACKEND
+        return Backend::ngtcp2_openssl;
+#elif YUAN_QUIC_HAS_NGTCP2
+        return Backend::ngtcp2_core;
+#else
+        return Backend::none;
+#endif
+    }
     void close() noexcept override { state_ = State::disabled; }
 private:
     Options options_;
