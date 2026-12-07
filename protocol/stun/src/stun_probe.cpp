@@ -33,6 +33,8 @@ bool Probe::start(const ProbeOptions &options, std::string *error) {
     if (socket_ >= 0) fcntl(socket_, F_SETFL, O_NONBLOCK);
 #endif
     if (socket_ < 0) { set_error(error, "UDP socket creation failed"); return false; }
+    sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(INADDR_LOOPBACK); local.sin_port = htons(options_.local_port);
+    if (bind(socket_, reinterpret_cast<const sockaddr *>(&local), sizeof(local)) != 0) { stop(); set_error(error, "UDP socket bind failed"); return false; }
 #ifdef _WIN32
     u_long mode = 1; ioctlsocket(static_cast<SOCKET>(socket_), FIONBIO, &mode);
 #endif

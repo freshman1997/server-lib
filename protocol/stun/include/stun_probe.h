@@ -13,6 +13,7 @@ struct ProbeOptions {
     std::string server_host;
     uint16_t server_port = 3478;
     uint32_t timeout_ms = 1000;
+    uint16_t local_port = 0;
 };
 
 class Probe {
