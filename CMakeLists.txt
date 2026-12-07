@@ -133,6 +133,7 @@ add_subdirectory(protocol/rtcp)
 add_subdirectory(protocol/webrtc)
 add_subdirectory(protocol/tunnel)
 add_subdirectory(protocol/stun)
+add_subdirectory(protocol/quic)
 add_subdirectory(protocol/rtsp)
 
 if (YUAN_ENABLE_SSH)
