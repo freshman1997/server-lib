@@ -33,6 +33,9 @@ public:
     virtual Backend backend() const noexcept = 0;
     virtual PollResult poll(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
     virtual bool handshake_completed() const noexcept = 0;
+    virtual bool has_received_stream_data() const noexcept = 0;
+    virtual int64_t received_stream_id() const noexcept = 0;
+    virtual const std::vector<uint8_t> &received_stream_data() const noexcept = 0;
     virtual bool build_initial_packet(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
     virtual bool send_initial_packet(std::string *error = nullptr) = 0;
     virtual bool tls_session_ready() const noexcept = 0;
@@ -53,6 +56,10 @@ public:
     virtual bool listen(std::string *error = nullptr) = 0;
     virtual PollResult poll(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
     virtual bool handshake_completed() const noexcept = 0;
+    virtual bool write(int64_t stream_id, const std::vector<uint8_t> &data, std::string *error = nullptr) = 0;
+    virtual bool has_received_stream_data() const noexcept = 0;
+    virtual int64_t received_stream_id() const noexcept = 0;
+    virtual const std::vector<uint8_t> &received_stream_data() const noexcept = 0;
     virtual uint16_t local_port() const noexcept = 0;
     virtual void close() noexcept = 0;
 };

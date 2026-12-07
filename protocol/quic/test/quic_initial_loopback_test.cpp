@@ -44,6 +44,22 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     assert(received);
+    uint64_t stream_id = 0;
+    assert(transport->open_stream(stream_id, &error));
+    const std::vector<uint8_t> message{'q', 'u', 'i', 'c'};
+    assert(transport->write(stream_id, message, &error));
+    bool stream_received = false;
+    for (int attempt = 0; attempt < 200; ++attempt) {
+        std::vector<uint8_t> packet;
+        server->poll(packet, &error);
+        transport->poll(packet, &error);
+        if (server->has_received_stream_data()) {
+            stream_received = server->received_stream_data() == message;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    assert(stream_received);
     (void)datagram;
     transport->close();
     return 0;

@@ -69,8 +69,34 @@ public:
         if (error) *error = "ngtcp2 adapter is disabled"; state_ = State::failed; return false;
 #endif
     }
-    bool open_stream(uint64_t &, std::string *error) override { if (error) *error = "QUIC connection is not established"; return false; }
-    bool write(uint64_t, const std::vector<uint8_t> &, std::string *error) override { if (error) *error = "QUIC connection is not established"; return false; }
+    bool open_stream(uint64_t &stream_id, std::string *error) override {
+#if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+        if (!conn_ || !handshake_completed()) { if (error) *error = "QUIC handshake is not complete"; return false; }
+        int64_t id = -1;
+        if (ngtcp2_conn_open_bidi_stream(conn_, &id, nullptr) != 0) { if (error) *error = "QUIC bidirectional stream open failed"; return false; }
+        stream_id = static_cast<uint64_t>(id); return true;
+#else
+        if (error) *error = "QUIC backend unavailable"; return false;
+#endif
+    }
+    bool write(uint64_t stream_id, const std::vector<uint8_t> &data, std::string *error) override {
+#if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+        if (!conn_ || !handshake_completed()) { if (error) *error = "QUIC handshake is not complete"; return false; }
+        pending_stream_id_ = static_cast<int64_t>(stream_id); pending_write_ = data;
+        std::array<uint8_t, 4096> output{}; ngtcp2_pkt_info pi{}; ngtcp2_ssize consumed = 0;
+        ngtcp2_vec vec{pending_write_.data(), pending_write_.size()};
+        const auto timestamp = static_cast<ngtcp2_tstamp>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        const auto written = ngtcp2_conn_writev_stream(conn_, &path_, &pi, output.data(), output.size(),
+            &consumed, NGTCP2_WRITE_STREAM_FLAG_NONE, pending_stream_id_, &vec, 1, timestamp);
+        if (written <= 0 || socket_->send_to(remote_address_, output.data(), static_cast<size_t>(written)) != written) {
+            if (error) *error = "QUIC stream write failed"; return false;
+        }
+        pending_write_.clear(); return true;
+#else
+        (void)stream_id; (void)data; if (error) *error = "QUIC backend unavailable"; return false;
+#endif
+    }
     State state() const noexcept override { return state_; }
     Backend backend() const noexcept override {
 #if YUAN_QUIC_HAS_OPENSSL_BACKEND
@@ -110,8 +136,16 @@ public:
                 return PollResult::failed;
             }
             std::array<uint8_t, 4096> output{};
-            const ngtcp2_ssize written = ngtcp2_conn_write_pkt(
-                conn_, &path, &pi, output.data(), output.size(), timestamp);
+            ngtcp2_ssize written = 0;
+            if (!pending_write_.empty()) {
+                ngtcp2_vec vec{pending_write_.data(), pending_write_.size()};
+                ngtcp2_ssize consumed = 0;
+                written = ngtcp2_conn_writev_stream(conn_, &path, &pi, output.data(), output.size(),
+                    &consumed, NGTCP2_WRITE_STREAM_FLAG_NONE, pending_stream_id_, &vec, 1, timestamp);
+                if (written >= 0 && consumed > 0) pending_write_.erase(pending_write_.begin(), pending_write_.begin() + consumed);
+            } else {
+                written = ngtcp2_conn_write_pkt(conn_, &path, &pi, output.data(), output.size(), timestamp);
+            }
             if (written < 0) {
                 if (error) *error = "ngtcp2 client write packet failed";
                 return PollResult::failed;
@@ -136,6 +170,28 @@ public:
         return conn_ && ngtcp2_conn_get_handshake_completed2(conn_) != 0;
 #else
         return false;
+#endif
+    }
+    bool has_received_stream_data() const noexcept override {
+#if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+        return !received_stream_data_.empty();
+#else
+        return false;
+#endif
+    }
+    int64_t received_stream_id() const noexcept override {
+#if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+        return received_stream_id_;
+#else
+        return -1;
+#endif
+    }
+    const std::vector<uint8_t> &received_stream_data() const noexcept override {
+#if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+        return received_stream_data_;
+#else
+        static const std::vector<uint8_t> empty;
+        return empty;
 #endif
     }
     bool build_initial_packet(std::vector<uint8_t> &packet, std::string *error) override {
@@ -204,6 +260,10 @@ private:
     ngtcp2_crypto_ossl_ctx *crypto_ctx_ = nullptr;
     ngtcp2_conn *conn_ = nullptr;
     ngtcp2_crypto_conn_ref conn_ref_{};
+    int64_t pending_stream_id_ = -1;
+    std::vector<uint8_t> pending_write_;
+    int64_t received_stream_id_ = -1;
+    std::vector<uint8_t> received_stream_data_;
 #endif
 
 #if YUAN_QUIC_HAS_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
@@ -232,6 +292,7 @@ private:
         ngtcp2_callbacks callbacks{};
         callbacks.client_initial = ngtcp2_crypto_client_initial_cb;
         callbacks.recv_crypto_data = ngtcp2_crypto_recv_crypto_data_cb;
+        callbacks.recv_stream_data = &Adapter::recv_stream_data_cb;
         callbacks.encrypt = ngtcp2_crypto_encrypt_cb;
         callbacks.decrypt = ngtcp2_crypto_decrypt_cb;
         callbacks.hp_mask = ngtcp2_crypto_hp_mask_cb;
@@ -244,6 +305,14 @@ private:
         if (rv != 0 || !conn_) { if (error) *error = "ngtcp2_conn_client_new failed"; return false; }
         ngtcp2_conn_set_tls_native_handle(conn_, crypto_ctx_);
         return true;
+    }
+
+    static int recv_stream_data_cb(ngtcp2_conn *, uint32_t, int64_t stream_id, uint64_t,
+                                   const uint8_t *data, size_t len, void *user_data, void *) {
+        auto *self = static_cast<Adapter *>(user_data);
+        self->received_stream_id_ = stream_id;
+        self->received_stream_data_.insert(self->received_stream_data_.end(), data, data + len);
+        return 0;
     }
 #endif
 
@@ -333,6 +402,8 @@ public:
         path.remote.addr = reinterpret_cast<sockaddr *>(&remote);
         path.remote.addrlen = sizeof(remote);
         path.user_data = this;
+        path_ = path;
+        remote_address_ = datagram.peer;
         const auto timestamp = static_cast<ngtcp2_tstamp>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -345,8 +416,16 @@ public:
             return PollResult::failed;
         }
         std::array<uint8_t, 4096> output{};
-        const ngtcp2_ssize written = ngtcp2_conn_write_pkt(
-            conn_, &path, &pi, output.data(), output.size(), timestamp);
+            ngtcp2_ssize written = 0;
+            if (!pending_write_.empty()) {
+                ngtcp2_vec vec{pending_write_.data(), pending_write_.size()};
+                ngtcp2_ssize consumed = 0;
+                written = ngtcp2_conn_writev_stream(conn_, &path, &pi, output.data(), output.size(),
+                    &consumed, NGTCP2_WRITE_STREAM_FLAG_NONE, pending_stream_id_, &vec, 1, timestamp);
+                if (written >= 0 && consumed > 0) pending_write_.erase(pending_write_.begin(), pending_write_.begin() + consumed);
+            } else {
+                written = ngtcp2_conn_write_pkt(conn_, &path, &pi, output.data(), output.size(), timestamp);
+            }
         if (written < 0) {
             if (error) *error = "ngtcp2 server write packet failed";
             return PollResult::failed;
@@ -365,6 +444,23 @@ public:
     bool handshake_completed() const noexcept override {
         return conn_ && ngtcp2_conn_get_handshake_completed2(conn_) != 0;
     }
+    bool write(int64_t stream_id, const std::vector<uint8_t> &data, std::string *error) override {
+        if (!conn_ || !handshake_completed()) { if (error) *error = "QUIC handshake is not complete"; return false; }
+        pending_stream_id_ = stream_id; pending_write_ = data;
+        std::array<uint8_t, 4096> output{}; ngtcp2_pkt_info pi{}; ngtcp2_ssize consumed = 0;
+        ngtcp2_vec vec{pending_write_.data(), pending_write_.size()};
+        const auto timestamp = static_cast<ngtcp2_tstamp>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        const auto written = ngtcp2_conn_writev_stream(conn_, &path_, &pi, output.data(), output.size(),
+            &consumed, NGTCP2_WRITE_STREAM_FLAG_NONE, pending_stream_id_, &vec, 1, timestamp);
+        if (written <= 0 || socket_->send_to(remote_address_, output.data(), static_cast<size_t>(written)) != written) {
+            if (error) *error = "QUIC stream write failed"; return false;
+        }
+        pending_write_.clear(); return true;
+    }
+    bool has_received_stream_data() const noexcept override { return !received_stream_data_.empty(); }
+    int64_t received_stream_id() const noexcept override { return received_stream_id_; }
+    const std::vector<uint8_t> &received_stream_data() const noexcept override { return received_stream_data_; }
     uint16_t local_port() const noexcept override { return local_port_; }
     void close() noexcept override {
         if (conn_) ngtcp2_conn_del(conn_);
@@ -387,6 +483,13 @@ private:
     static int recv_crypto(ngtcp2_conn *conn, ngtcp2_encryption_level level,
                            uint64_t offset, const uint8_t *data, size_t len, void *user_data) {
         return ngtcp2_crypto_recv_crypto_data_cb(conn, level, offset, data, len, user_data);
+    }
+    static int recv_stream(ngtcp2_conn *, uint32_t, int64_t stream_id, uint64_t,
+                           const uint8_t *data, size_t len, void *user_data, void *) {
+        auto *self = static_cast<ServerAdapter *>(user_data);
+        self->received_stream_id_ = stream_id;
+        self->received_stream_data_.insert(self->received_stream_data_.end(), data, data + len);
+        return 0;
     }
     static int handshake_done(ngtcp2_conn *, void *user_data) {
         quic_log("server_handshake_completed");
@@ -421,6 +524,7 @@ private:
         ngtcp2_callbacks callbacks{};
         callbacks.recv_client_initial = ngtcp2_crypto_recv_client_initial_cb;
         callbacks.recv_crypto_data = &recv_crypto;
+        callbacks.recv_stream_data = &recv_stream;
         callbacks.handshake_completed = &handshake_done;
         callbacks.encrypt = ngtcp2_crypto_encrypt_cb;
         callbacks.decrypt = ngtcp2_crypto_decrypt_cb;
@@ -449,11 +553,17 @@ private:
     std::unique_ptr<yuan::net::UdpSocket> socket_;
     uint16_t local_port_ = 0;
     sockaddr_in local_addr_{};
+    ngtcp2_path path_{};
+    yuan::net::InetAddress remote_address_;
     SSL_CTX *ssl_ctx_ = nullptr;
     SSL *ssl_ = nullptr;
     ngtcp2_crypto_ossl_ctx *crypto_ctx_ = nullptr;
     ngtcp2_conn *conn_ = nullptr;
     ngtcp2_crypto_conn_ref conn_ref_{};
+    int64_t pending_stream_id_ = -1;
+    std::vector<uint8_t> pending_write_;
+    int64_t received_stream_id_ = -1;
+    std::vector<uint8_t> received_stream_data_;
     bool handshake_seen_ = false;
 };
 #endif
