@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cerrno>
+#include <chrono>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -138,6 +139,9 @@ private:
     ngtcp2_crypto_ossl_ctx *crypto_ctx_ = nullptr;
     ngtcp2_conn *conn_ = nullptr;
     ngtcp2_crypto_conn_ref conn_ref_{};
+    sockaddr_in local_addr_{};
+    sockaddr_in remote_addr_{};
+    ngtcp2_path path_{};
 #endif
 
 #if YUAN_QUIC_HAS_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
@@ -151,12 +155,11 @@ private:
         scid.datalen = NGTCP2_MIN_INITIAL_DCIDLEN;
         for (std::size_t i = 0; i < dcid.datalen; ++i) { dcid.data[i] = static_cast<uint8_t>(0x10 + i); scid.data[i] = static_cast<uint8_t>(0x80 + i); }
 
-        ngtcp2_path path{};
-        sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(INADDR_LOOPBACK); local.sin_port = htons(local_port_);
-        sockaddr_in remote{}; remote.sin_family = AF_INET; remote.sin_addr.s_addr = htonl(INADDR_LOOPBACK); remote.sin_port = htons(options_.port);
-        path.local.addr = reinterpret_cast<sockaddr *>(&local); path.local.addrlen = sizeof(local);
-        path.remote.addr = reinterpret_cast<sockaddr *>(&remote); path.remote.addrlen = sizeof(remote);
-        path.user_data = this;
+        local_addr_.sin_family = AF_INET; local_addr_.sin_addr.s_addr = htonl(INADDR_LOOPBACK); local_addr_.sin_port = htons(local_port_);
+        remote_addr_.sin_family = AF_INET; remote_addr_.sin_addr.s_addr = htonl(INADDR_LOOPBACK); remote_addr_.sin_port = htons(options_.port);
+        path_.local.addr = reinterpret_cast<sockaddr *>(&local_addr_); path_.local.addrlen = sizeof(local_addr_);
+        path_.remote.addr = reinterpret_cast<sockaddr *>(&remote_addr_); path_.remote.addrlen = sizeof(remote_addr_);
+        path_.user_data = this;
 
         ngtcp2_settings settings{}; ngtcp2_settings_default(&settings);
         settings.initial_ts = 0;
@@ -173,7 +176,7 @@ private:
         callbacks.update_key = ngtcp2_crypto_update_key_cb;
         callbacks.delete_crypto_aead_ctx = ngtcp2_crypto_delete_crypto_aead_ctx_cb;
         callbacks.delete_crypto_cipher_ctx = ngtcp2_crypto_delete_crypto_cipher_ctx_cb;
-        const int rv = ngtcp2_conn_client_new(&conn_, &dcid, &scid, &path, NGTCP2_PROTO_VER_V1,
+        const int rv = ngtcp2_conn_client_new(&conn_, &dcid, &scid, &path_, NGTCP2_PROTO_VER_V1,
                                               &callbacks, &settings, &params, nullptr, this);
         if (rv != 0 || !conn_) { if (error) *error = "ngtcp2_conn_client_new failed"; return false; }
         ngtcp2_conn_set_tls_native_handle(conn_, crypto_ctx_);
