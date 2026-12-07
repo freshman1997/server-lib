@@ -4,6 +4,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <iostream>
 #include <chrono>
 
 
@@ -28,6 +29,12 @@
 
 namespace yuan::net::quic {
 namespace {
+void quic_log(const char *event, const std::string &detail = {}) {
+    std::cerr << "[quic] " << event;
+    if (!detail.empty()) std::cerr << " detail=" << detail;
+    std::cerr << '\n';
+}
+
 class Adapter final : public Transport {
 public:
     ~Adapter() override { close(); }
@@ -36,20 +43,26 @@ public:
         close(); options_ = options; state_ = State::configured; return true;
     }
     bool connect(std::string *error) override {
+        quic_log("connect_start", options_.server_name + ":" + std::to_string(options_.port));
         if (!open_socket(error)) { state_ = State::failed; phase_ = ConnectionPhase::failed; return false; }
         phase_ = ConnectionPhase::udp_ready;
+        quic_log("udp_ready", "local_port=" + std::to_string(local_port_));
 #if YUAN_QUIC_HAS_NGTCP2
         // The socket/event-loop/crypto callbacks are intentionally implemented
         // in the next adapter step. Keeping this boundary separate prevents
         // QUIC internals from leaking into tunnel or product code.
         phase_ = ConnectionPhase::quic_initializing;
 #if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
-        if (!init_tls_session(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; return false; }
-        if (!init_ngtcp2_connection(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; return false; }
-        if (!send_initial_packet(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; return false; }
+        if (!init_tls_session(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; quic_log("tls_session_failed", error ? *error : ""); return false; }
+        quic_log("tls_session_ready");
+        if (!init_ngtcp2_connection(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; quic_log("ngtcp2_connection_failed", error ? *error : ""); return false; }
+        quic_log("ngtcp2_connection_created");
+        if (!send_initial_packet(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; quic_log("initial_send_failed", error ? *error : ""); return false; }
+        quic_log("initial_sent");
         phase_ = ConnectionPhase::handshaking; state_ = State::connecting; return true;
 #else
         if (error) *error = "ngtcp2 library or OpenSSL QUIC backend is not linkable";
+        quic_log("backend_unavailable", *error);
 #endif
         phase_ = ConnectionPhase::failed; state_ = State::failed; return false;
 #else
