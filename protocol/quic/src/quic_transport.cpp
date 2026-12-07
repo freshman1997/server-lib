@@ -1,22 +1,11 @@
 #include "quic_transport.h"
+#include "net/socket/udp_socket.h"
 
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <chrono>
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-using quic_socket_t = SOCKET;
-constexpr quic_socket_t invalid_quic_socket = INVALID_SOCKET;
-#else
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <sys/socket.h>
-#include <unistd.h>
-using quic_socket_t = int;
-constexpr quic_socket_t invalid_quic_socket = -1;
-#endif
 
 #ifndef YUAN_QUIC_HAS_NGTCP2
 #define YUAN_QUIC_HAS_NGTCP2 0
@@ -57,7 +46,8 @@ public:
 #if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
         if (!init_tls_session(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; return false; }
         if (!init_ngtcp2_connection(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; return false; }
-        if (error) *error = "ngtcp2 client connection initialization is pending";
+        if (!send_initial_packet(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; return false; }
+        phase_ = ConnectionPhase::handshaking; state_ = State::connecting; return true;
 #else
         if (error) *error = "ngtcp2 library or OpenSSL QUIC backend is not linkable";
 #endif
@@ -80,17 +70,11 @@ public:
     }
     PollResult poll(std::vector<uint8_t> &packet, std::string *error) override {
         packet.clear();
-        if (socket_ == invalid_quic_socket) { if (error) *error = "QUIC UDP socket is not open"; return PollResult::failed; }
-        std::array<uint8_t, 2048> buffer{}; sockaddr_storage peer{};
-#ifdef _WIN32
-        int length = sizeof(peer); const int received = recvfrom(socket_, reinterpret_cast<char *>(buffer.data()), static_cast<int>(buffer.size()), 0, reinterpret_cast<sockaddr *>(&peer), &length);
-        if (received == SOCKET_ERROR) { const int code = WSAGetLastError(); if (code == WSAEWOULDBLOCK || code == WSAEINTR) return PollResult::idle; if (error) *error = "QUIC UDP receive failed"; return PollResult::failed; }
-#else
-        socklen_t length = sizeof(peer); const ssize_t received = recvfrom(socket_, buffer.data(), buffer.size(), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&peer), &length);
-        if (received < 0) { if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return PollResult::idle; if (error) *error = "QUIC UDP receive failed"; return PollResult::failed; }
-#endif
+        if (!socket_) { if (error) *error = "QUIC UDP socket is not open"; return PollResult::failed; }
+        yuan::net::UdpDatagram datagram; const int received = socket_->receive(datagram, 2048);
+        if (received < 0) return PollResult::idle;
         if (received == 0) return PollResult::closed;
-        packet.assign(buffer.begin(), buffer.begin() + received); return PollResult::received;
+        packet = std::move(datagram.payload); return PollResult::received;
     }
     bool build_initial_packet(std::vector<uint8_t> &packet, std::string *error) override {
         packet.clear();
@@ -99,24 +83,35 @@ public:
             return false;
         }
 #if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
-        if (error) *error = "ngtcp2 Initial packet callback path is pending TLS integration";
+        if (!conn_) { if (error) *error = "ngtcp2 connection is not initialized"; return false; }
+        std::array<uint8_t, 2048> buffer{};
+        ngtcp2_pkt_info packet_info{};
+        const auto timestamp = static_cast<ngtcp2_tstamp>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+        const ngtcp2_ssize written = ngtcp2_conn_write_pkt(
+            conn_, &path_, &packet_info, buffer.data(), buffer.size(), timestamp);
+        if (written < 0) { if (error) *error = "ngtcp2_conn_write_pkt failed"; return false; }
+        packet.assign(buffer.begin(), buffer.begin() + written);
+        return !packet.empty();
 #else
         if (error) *error = "QUIC Initial packet unavailable without linkable ngtcp2 and TLS backend";
 #endif
         phase_ = ConnectionPhase::failed; state_ = State::failed; return false;
     }
+    bool send_initial_packet(std::string *error) override {
+        std::vector<uint8_t> packet;
+        if (!build_initial_packet(packet, error)) return false;
+        if (packet.empty()) { if (error) *error = "ngtcp2 produced no Initial packet"; return false; }
+        if (!socket_ || socket_->send_to(remote_address_, packet.data(), packet.size()) != static_cast<int>(packet.size())) { if (error) *error = "QUIC Initial packet send failed"; return false; }
+        return true;
+    }
     uint16_t local_port() const noexcept override { return local_port_; }
     ConnectionPhase connection_phase() const noexcept override { return phase_; }
     bool tls_session_ready() const noexcept override { return tls_ready_; }
     void close() noexcept override {
-        if (socket_ != invalid_quic_socket) {
-#ifdef _WIN32
-            closesocket(socket_);
-#else
-            ::close(socket_);
-#endif
-        }
-        socket_ = invalid_quic_socket; local_port_ = 0; state_ = State::disabled; phase_ = ConnectionPhase::idle; tls_ready_ = false;
+        if (socket_) socket_->close();
+        socket_.reset(); local_port_ = 0; state_ = State::disabled; phase_ = ConnectionPhase::idle; tls_ready_ = false;
 #if YUAN_QUIC_HAS_OPENSSL_BACKEND
         if (crypto_ctx_) ngtcp2_crypto_ossl_ctx_del(crypto_ctx_);
         crypto_ctx_ = nullptr;
@@ -129,19 +124,22 @@ public:
 private:
     Options options_;
     State state_ = State::disabled;
-    quic_socket_t socket_ = invalid_quic_socket;
+    std::unique_ptr<yuan::net::UdpSocket> socket_;
     uint16_t local_port_ = 0;
     ConnectionPhase phase_ = ConnectionPhase::idle;
     bool tls_ready_ = false;
+    sockaddr_in local_addr_{};
+    sockaddr_in remote_addr_{};
+    yuan::net::InetAddress remote_address_;
+#if YUAN_QUIC_HAS_NGTCP2
+    ngtcp2_path path_{};
+#endif
 #if YUAN_QUIC_HAS_OPENSSL_BACKEND
     SSL_CTX *ssl_ctx_ = nullptr;
     SSL *ssl_ = nullptr;
     ngtcp2_crypto_ossl_ctx *crypto_ctx_ = nullptr;
     ngtcp2_conn *conn_ = nullptr;
     ngtcp2_crypto_conn_ref conn_ref_{};
-    sockaddr_in local_addr_{};
-    sockaddr_in remote_addr_{};
-    ngtcp2_path path_{};
 #endif
 
 #if YUAN_QUIC_HAS_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
@@ -157,6 +155,7 @@ private:
 
         local_addr_.sin_family = AF_INET; local_addr_.sin_addr.s_addr = htonl(INADDR_LOOPBACK); local_addr_.sin_port = htons(local_port_);
         remote_addr_.sin_family = AF_INET; remote_addr_.sin_addr.s_addr = htonl(INADDR_LOOPBACK); remote_addr_.sin_port = htons(options_.port);
+        remote_address_ = yuan::net::InetAddress{"127.0.0.1", options_.port};
         path_.local.addr = reinterpret_cast<sockaddr *>(&local_addr_); path_.local.addrlen = sizeof(local_addr_);
         path_.remote.addr = reinterpret_cast<sockaddr *>(&remote_addr_); path_.remote.addrlen = sizeof(remote_addr_);
         path_.user_data = this;
@@ -208,22 +207,9 @@ private:
     }
 
     bool open_socket(std::string *error) {
-        socket_ = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (socket_ == invalid_quic_socket) { if (error) *error = "QUIC UDP socket creation failed"; return false; }
-#ifdef _WIN32
-        u_long mode = 1; if (ioctlsocket(socket_, FIONBIO, &mode) != 0) { if (error) *error = "QUIC UDP nonblocking setup failed"; close(); return false; }
-#else
-        const int flags = fcntl(socket_, F_GETFL, 0); if (flags < 0 || fcntl(socket_, F_SETFL, flags | O_NONBLOCK) != 0) { if (error) *error = "QUIC UDP nonblocking setup failed"; close(); return false; }
-#endif
-        sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(INADDR_ANY); local.sin_port = htons(options_.local_port);
-        if (bind(socket_, reinterpret_cast<const sockaddr *>(&local), sizeof(local)) != 0) { if (error) *error = "QUIC UDP bind failed"; close(); return false; }
-#ifdef _WIN32
-        int length = sizeof(local);
-#else
-        socklen_t length = sizeof(local);
-#endif
-        if (getsockname(socket_, reinterpret_cast<sockaddr *>(&local), &length) != 0) { if (error) *error = "QUIC UDP port query failed"; close(); return false; }
-        local_port_ = ntohs(local.sin_port); return true;
+        socket_ = std::make_unique<yuan::net::UdpSocket>(yuan::net::InetAddress{"0.0.0.0", options_.local_port});
+        if (!socket_->bind() || !socket_->set_nonblocking(true)) { if (error) *error = "QUIC UDP socket setup failed"; close(); return false; }
+        local_port_ = socket_->local_port(); return true;
     }
 };
 }

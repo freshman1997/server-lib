@@ -8,6 +8,7 @@ set(YUAN_NGTCP2_CRYPTO_LIBRARY "" CACHE FILEPATH "Path to a built ngtcp2 OpenSSL
 
 add_library(QuicProto src/quic_transport.cpp)
 target_compile_features(QuicProto PUBLIC cxx_std_20)
+target_link_libraries(QuicProto PUBLIC UdpSocketProto)
 target_include_directories(QuicProto PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
