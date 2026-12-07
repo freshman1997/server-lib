@@ -9,6 +9,7 @@ namespace yuan::net::quic {
 
 enum class State { disabled, configured, connecting, connected, failed };
 enum class Backend { none, ngtcp2_core, ngtcp2_openssl };
+enum class PollResult { idle, received, closed, failed };
 
 struct Options {
     std::string server_name;
@@ -23,6 +24,8 @@ public:
     virtual bool configure(const Options &options, std::string *error = nullptr) = 0;
     virtual bool connect(std::string *error = nullptr) = 0;
     virtual Backend backend() const noexcept = 0;
+    virtual PollResult poll(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
+    virtual uint16_t local_port() const noexcept = 0;
     virtual bool open_stream(uint64_t &stream_id, std::string *error = nullptr) = 0;
     virtual bool write(uint64_t stream_id, const std::vector<uint8_t> &data, std::string *error = nullptr) = 0;
     virtual State state() const noexcept = 0;

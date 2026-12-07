@@ -1,5 +1,22 @@
 #include "quic_transport.h"
 
+#include <array>
+#include <cerrno>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using quic_socket_t = SOCKET;
+constexpr quic_socket_t invalid_quic_socket = INVALID_SOCKET;
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+using quic_socket_t = int;
+constexpr quic_socket_t invalid_quic_socket = -1;
+#endif
+
 #ifndef YUAN_QUIC_HAS_NGTCP2
 #define YUAN_QUIC_HAS_NGTCP2 0
 #endif
@@ -15,16 +32,18 @@ namespace yuan::net::quic {
 namespace {
 class Adapter final : public Transport {
 public:
+    ~Adapter() override { close(); }
     bool configure(const Options &options, std::string *error) override {
         if (options.server_name.empty() || options.port == 0) { if (error) *error = "QUIC server name and port are required"; return false; }
-        options_ = options; state_ = State::configured; return true;
+        close(); options_ = options; state_ = State::configured; return true;
     }
     bool connect(std::string *error) override {
+        if (!open_socket(error)) { state_ = State::failed; return false; }
 #if YUAN_QUIC_HAS_NGTCP2
         // The socket/event-loop/crypto callbacks are intentionally implemented
         // in the next adapter step. Keeping this boundary separate prevents
         // QUIC internals from leaking into tunnel or product code.
-        (void) error; state_ = State::connecting; return false;
+        if (error) *error = "ngtcp2 socket/crypto handshake adapter is not enabled"; state_ = State::failed; return false;
 #else
         if (error) *error = "ngtcp2 adapter is disabled"; state_ = State::failed; return false;
 #endif
@@ -41,10 +60,55 @@ public:
         return Backend::none;
 #endif
     }
-    void close() noexcept override { state_ = State::disabled; }
+    PollResult poll(std::vector<uint8_t> &packet, std::string *error) override {
+        packet.clear();
+        if (socket_ == invalid_quic_socket) { if (error) *error = "QUIC UDP socket is not open"; return PollResult::failed; }
+        std::array<uint8_t, 2048> buffer{}; sockaddr_storage peer{};
+#ifdef _WIN32
+        int length = sizeof(peer); const int received = recvfrom(socket_, reinterpret_cast<char *>(buffer.data()), static_cast<int>(buffer.size()), 0, reinterpret_cast<sockaddr *>(&peer), &length);
+        if (received == SOCKET_ERROR) { const int code = WSAGetLastError(); if (code == WSAEWOULDBLOCK || code == WSAEINTR) return PollResult::idle; if (error) *error = "QUIC UDP receive failed"; return PollResult::failed; }
+#else
+        socklen_t length = sizeof(peer); const ssize_t received = recvfrom(socket_, buffer.data(), buffer.size(), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&peer), &length);
+        if (received < 0) { if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return PollResult::idle; if (error) *error = "QUIC UDP receive failed"; return PollResult::failed; }
+#endif
+        if (received == 0) return PollResult::closed;
+        packet.assign(buffer.begin(), buffer.begin() + received); return PollResult::received;
+    }
+    uint16_t local_port() const noexcept override { return local_port_; }
+    void close() noexcept override {
+        if (socket_ != invalid_quic_socket) {
+#ifdef _WIN32
+            closesocket(socket_);
+#else
+            ::close(socket_);
+#endif
+        }
+        socket_ = invalid_quic_socket; local_port_ = 0; state_ = State::disabled;
+    }
 private:
     Options options_;
     State state_ = State::disabled;
+    quic_socket_t socket_ = invalid_quic_socket;
+    uint16_t local_port_ = 0;
+
+    bool open_socket(std::string *error) {
+        socket_ = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (socket_ == invalid_quic_socket) { if (error) *error = "QUIC UDP socket creation failed"; return false; }
+#ifdef _WIN32
+        u_long mode = 1; if (ioctlsocket(socket_, FIONBIO, &mode) != 0) { if (error) *error = "QUIC UDP nonblocking setup failed"; close(); return false; }
+#else
+        const int flags = fcntl(socket_, F_GETFL, 0); if (flags < 0 || fcntl(socket_, F_SETFL, flags | O_NONBLOCK) != 0) { if (error) *error = "QUIC UDP nonblocking setup failed"; close(); return false; }
+#endif
+        sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(INADDR_ANY); local.sin_port = htons(options_.local_port);
+        if (bind(socket_, reinterpret_cast<const sockaddr *>(&local), sizeof(local)) != 0) { if (error) *error = "QUIC UDP bind failed"; close(); return false; }
+#ifdef _WIN32
+        int length = sizeof(local);
+#else
+        socklen_t length = sizeof(local);
+#endif
+        if (getsockname(socket_, reinterpret_cast<sockaddr *>(&local), &length) != 0) { if (error) *error = "QUIC UDP port query failed"; close(); return false; }
+        local_port_ = ntohs(local.sin_port); return true;
+    }
 };
 }
 
