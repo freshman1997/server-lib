@@ -23,6 +23,9 @@ constexpr quic_socket_t invalid_quic_socket = -1;
 #ifndef YUAN_QUIC_HAS_OPENSSL_BACKEND
 #define YUAN_QUIC_HAS_OPENSSL_BACKEND 0
 #endif
+#ifndef YUAN_QUIC_CAN_LINK_NGTCP2
+#define YUAN_QUIC_CAN_LINK_NGTCP2 0
+#endif
 
 #if YUAN_QUIC_HAS_NGTCP2
 #include <ngtcp2/ngtcp2.h>
@@ -38,12 +41,19 @@ public:
         close(); options_ = options; state_ = State::configured; return true;
     }
     bool connect(std::string *error) override {
-        if (!open_socket(error)) { state_ = State::failed; return false; }
+        if (!open_socket(error)) { state_ = State::failed; phase_ = ConnectionPhase::failed; return false; }
+        phase_ = ConnectionPhase::udp_ready;
 #if YUAN_QUIC_HAS_NGTCP2
         // The socket/event-loop/crypto callbacks are intentionally implemented
         // in the next adapter step. Keeping this boundary separate prevents
         // QUIC internals from leaking into tunnel or product code.
-        if (error) *error = "ngtcp2 socket/crypto handshake adapter is not enabled"; state_ = State::failed; return false;
+        phase_ = ConnectionPhase::quic_initializing;
+#if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+        if (error) *error = "ngtcp2 client initialization is pending TLS callback wiring";
+#else
+        if (error) *error = "ngtcp2 library or OpenSSL QUIC backend is not linkable";
+#endif
+        phase_ = ConnectionPhase::failed; state_ = State::failed; return false;
 #else
         if (error) *error = "ngtcp2 adapter is disabled"; state_ = State::failed; return false;
 #endif
@@ -75,6 +85,7 @@ public:
         packet.assign(buffer.begin(), buffer.begin() + received); return PollResult::received;
     }
     uint16_t local_port() const noexcept override { return local_port_; }
+    ConnectionPhase connection_phase() const noexcept override { return phase_; }
     void close() noexcept override {
         if (socket_ != invalid_quic_socket) {
 #ifdef _WIN32
@@ -83,13 +94,14 @@ public:
             ::close(socket_);
 #endif
         }
-        socket_ = invalid_quic_socket; local_port_ = 0; state_ = State::disabled;
+        socket_ = invalid_quic_socket; local_port_ = 0; state_ = State::disabled; phase_ = ConnectionPhase::idle;
     }
 private:
     Options options_;
     State state_ = State::disabled;
     quic_socket_t socket_ = invalid_quic_socket;
     uint16_t local_port_ = 0;
+    ConnectionPhase phase_ = ConnectionPhase::idle;
 
     bool open_socket(std::string *error) {
         socket_ = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
