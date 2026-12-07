@@ -19,6 +19,12 @@ struct Options {
     uint16_t local_port = 0;
 };
 
+struct ServerOptions {
+    uint16_t port = 4433;
+    std::string certificate_file;
+    std::string private_key_file;
+};
+
 class Transport {
 public:
     virtual ~Transport() = default;
@@ -26,6 +32,7 @@ public:
     virtual bool connect(std::string *error = nullptr) = 0;
     virtual Backend backend() const noexcept = 0;
     virtual PollResult poll(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
+    virtual bool handshake_completed() const noexcept = 0;
     virtual bool build_initial_packet(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
     virtual bool send_initial_packet(std::string *error = nullptr) = 0;
     virtual bool tls_session_ready() const noexcept = 0;
@@ -38,5 +45,18 @@ public:
 };
 
 std::unique_ptr<Transport> make_transport();
+
+class Server {
+public:
+    virtual ~Server() = default;
+    virtual bool configure(const ServerOptions &options, std::string *error = nullptr) = 0;
+    virtual bool listen(std::string *error = nullptr) = 0;
+    virtual PollResult poll(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
+    virtual bool handshake_completed() const noexcept = 0;
+    virtual uint16_t local_port() const noexcept = 0;
+    virtual void close() noexcept = 0;
+};
+
+std::unique_ptr<Server> make_server();
 
 } // namespace yuan::net::quic

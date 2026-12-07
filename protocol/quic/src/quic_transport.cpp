@@ -5,7 +5,7 @@
 #include <cerrno>
 #include <chrono>
 #include <iostream>
-#include <chrono>
+#include <cstring>
 
 
 #ifndef YUAN_QUIC_HAS_NGTCP2
@@ -87,7 +87,56 @@ public:
         yuan::net::UdpDatagram datagram; const int received = socket_->receive(datagram, 2048);
         if (received < 0) return PollResult::idle;
         if (received == 0) return PollResult::closed;
-        packet = std::move(datagram.payload); return PollResult::received;
+#if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+        if (conn_) {
+            ngtcp2_path path{};
+            path.local.addr = reinterpret_cast<sockaddr *>(&local_addr_);
+            path.local.addrlen = sizeof(local_addr_);
+            sockaddr_in remote{};
+            remote.sin_family = AF_INET;
+            inet_pton(AF_INET, datagram.peer.get_ip().c_str(), &remote.sin_addr);
+            remote.sin_port = htons(static_cast<uint16_t>(datagram.peer.get_port()));
+            path.remote.addr = reinterpret_cast<sockaddr *>(&remote);
+            path.remote.addrlen = sizeof(remote);
+            path.user_data = this;
+            ngtcp2_pkt_info pi{};
+            const auto timestamp = static_cast<ngtcp2_tstamp>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count());
+            if (ngtcp2_conn_read_pkt(conn_, &path, &pi, datagram.payload.data(),
+                                     datagram.payload.size(), timestamp) != 0) {
+                if (error) *error = "ngtcp2 client read packet failed";
+                quic_log("read_failed");
+                return PollResult::failed;
+            }
+            std::array<uint8_t, 4096> output{};
+            const ngtcp2_ssize written = ngtcp2_conn_write_pkt(
+                conn_, &path, &pi, output.data(), output.size(), timestamp);
+            if (written < 0) {
+                if (error) *error = "ngtcp2 client write packet failed";
+                return PollResult::failed;
+            }
+            if (written > 0) {
+                if (socket_->send_to(datagram.peer, output.data(), static_cast<std::size_t>(written)) != written) {
+                    if (error) *error = "QUIC client response send failed";
+                    return PollResult::failed;
+                }
+                packet.assign(output.begin(), output.begin() + written);
+            }
+        } else {
+            packet = std::move(datagram.payload);
+        }
+#else
+        packet = std::move(datagram.payload);
+#endif
+        return PollResult::received;
+    }
+    bool handshake_completed() const noexcept override {
+#if YUAN_QUIC_HAS_OPENSSL_BACKEND
+        return conn_ && ngtcp2_conn_get_handshake_completed2(conn_) != 0;
+#else
+        return false;
+#endif
     }
     bool build_initial_packet(std::vector<uint8_t> &packet, std::string *error) override {
         packet.clear();
@@ -126,6 +175,8 @@ public:
         if (socket_) socket_->close();
         socket_.reset(); local_port_ = 0; state_ = State::disabled; phase_ = ConnectionPhase::idle; tls_ready_ = false;
 #if YUAN_QUIC_HAS_OPENSSL_BACKEND
+        if (conn_) ngtcp2_conn_del(conn_);
+        conn_ = nullptr;
         if (crypto_ctx_) ngtcp2_crypto_ossl_ctx_del(crypto_ctx_);
         crypto_ctx_ = nullptr;
         if (ssl_) SSL_free(ssl_);
@@ -225,7 +276,195 @@ private:
         local_port_ = socket_->local_port(); return true;
     }
 };
+
+#if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+class ServerAdapter final : public Server {
+public:
+    ~ServerAdapter() override { close(); }
+
+    bool configure(const ServerOptions &options, std::string *error) override {
+        close();
+        if (options.certificate_file.empty() || options.private_key_file.empty()) {
+            if (error) *error = "QUIC server certificate and private key are required";
+            return false;
+        }
+        options_ = options;
+        return true;
+    }
+
+    bool listen(std::string *error) override {
+        socket_ = std::make_unique<yuan::net::UdpSocket>(
+            yuan::net::InetAddress{"0.0.0.0", options_.port});
+        if (!socket_->bind() || !socket_->set_nonblocking(true)) {
+            if (error) *error = "QUIC server UDP socket setup failed";
+            close();
+            return false;
+        }
+        local_port_ = socket_->local_port();
+        OPENSSL_init_ssl(0, nullptr);
+        ssl_ctx_ = SSL_CTX_new(TLS_server_method());
+        if (!ssl_ctx_ || SSL_CTX_set_min_proto_version(ssl_ctx_, TLS1_3_VERSION) != 1 ||
+            SSL_CTX_use_certificate_file(ssl_ctx_, options_.certificate_file.c_str(), SSL_FILETYPE_PEM) != 1 ||
+            SSL_CTX_use_PrivateKey_file(ssl_ctx_, options_.private_key_file.c_str(), SSL_FILETYPE_PEM) != 1 ||
+            SSL_CTX_check_private_key(ssl_ctx_) != 1) {
+            if (error) *error = "QUIC server TLS certificate initialization failed";
+            close();
+            return false;
+        }
+        quic_log("server_listening", "local_port=" + std::to_string(local_port_));
+        return true;
+    }
+
+    PollResult poll(std::vector<uint8_t> &packet, std::string *error) override {
+        packet.clear();
+        if (!socket_) { if (error) *error = "QUIC server socket is not open"; return PollResult::failed; }
+        yuan::net::UdpDatagram datagram;
+        const int received = socket_->receive(datagram, 64 * 1024);
+        if (received < 0) return PollResult::idle;
+        if (received == 0) return PollResult::closed;
+        if (!conn_ && !create_connection(datagram, error)) return PollResult::failed;
+        sockaddr_in remote{};
+        remote.sin_family = AF_INET;
+        inet_pton(AF_INET, datagram.peer.get_ip().c_str(), &remote.sin_addr);
+        remote.sin_port = htons(static_cast<uint16_t>(datagram.peer.get_port()));
+        ngtcp2_path path{};
+        path.local.addr = reinterpret_cast<sockaddr *>(&local_addr_);
+        path.local.addrlen = sizeof(local_addr_);
+        path.remote.addr = reinterpret_cast<sockaddr *>(&remote);
+        path.remote.addrlen = sizeof(remote);
+        path.user_data = this;
+        const auto timestamp = static_cast<ngtcp2_tstamp>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+        ngtcp2_pkt_info pi{};
+        const int rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, datagram.payload.data(),
+                                            datagram.payload.size(), timestamp);
+        if (rv != 0) {
+            if (error) *error = "ngtcp2 server read packet failed";
+            quic_log("server_read_failed");
+            return PollResult::failed;
+        }
+        std::array<uint8_t, 4096> output{};
+        const ngtcp2_ssize written = ngtcp2_conn_write_pkt(
+            conn_, &path, &pi, output.data(), output.size(), timestamp);
+        if (written < 0) {
+            if (error) *error = "ngtcp2 server write packet failed";
+            return PollResult::failed;
+        }
+        if (written > 0) {
+            if (socket_->send_to(datagram.peer, output.data(), static_cast<std::size_t>(written)) != written) {
+                if (error) *error = "QUIC server response send failed";
+                return PollResult::failed;
+            }
+            packet.assign(output.begin(), output.begin() + written);
+            return PollResult::received;
+        }
+        return PollResult::idle;
+    }
+
+    bool handshake_completed() const noexcept override {
+        return conn_ && ngtcp2_conn_get_handshake_completed2(conn_) != 0;
+    }
+    uint16_t local_port() const noexcept override { return local_port_; }
+    void close() noexcept override {
+        if (conn_) ngtcp2_conn_del(conn_);
+        conn_ = nullptr;
+        if (crypto_ctx_) ngtcp2_crypto_ossl_ctx_del(crypto_ctx_);
+        crypto_ctx_ = nullptr;
+        if (ssl_) SSL_free(ssl_);
+        ssl_ = nullptr;
+        if (ssl_ctx_) SSL_CTX_free(ssl_ctx_);
+        ssl_ctx_ = nullptr;
+        if (socket_) socket_->close();
+        socket_.reset();
+        local_port_ = 0;
+    }
+
+private:
+    static ngtcp2_conn *get_conn(ngtcp2_crypto_conn_ref *ref) {
+        return ref ? static_cast<ServerAdapter *>(ref->user_data)->conn_ : nullptr;
+    }
+    static int recv_crypto(ngtcp2_conn *conn, ngtcp2_encryption_level level,
+                           uint64_t offset, const uint8_t *data, size_t len, void *user_data) {
+        return ngtcp2_crypto_recv_crypto_data_cb(conn, level, offset, data, len, user_data);
+    }
+    static int handshake_done(ngtcp2_conn *, void *user_data) {
+        quic_log("server_handshake_completed");
+        static_cast<ServerAdapter *>(user_data)->handshake_seen_ = true;
+        return 0;
+    }
+    bool create_connection(const yuan::net::UdpDatagram &datagram, std::string *error) {
+        ngtcp2_pkt_hd header{};
+        if (ngtcp2_pkt_decode_hd_long(&header, datagram.payload.data(), datagram.payload.size()) < 0) {
+            if (error) *error = "invalid QUIC Initial header";
+            return false;
+        }
+        sockaddr_in remote{};
+        remote.sin_family = AF_INET;
+        inet_pton(AF_INET, datagram.peer.get_ip().c_str(), &remote.sin_addr);
+        remote.sin_port = htons(static_cast<uint16_t>(datagram.peer.get_port()));
+        local_addr_.sin_family = AF_INET;
+        local_addr_.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        local_addr_.sin_port = htons(local_port_);
+        ngtcp2_path path{};
+        path.local.addr = reinterpret_cast<sockaddr *>(&local_addr_);
+        path.local.addrlen = sizeof(local_addr_);
+        path.remote.addr = reinterpret_cast<sockaddr *>(&remote);
+        path.remote.addrlen = sizeof(remote);
+        ngtcp2_cid server_scid{};
+        server_scid.datalen = NGTCP2_MIN_INITIAL_DCIDLEN;
+        for (size_t i = 0; i < server_scid.datalen; ++i) server_scid.data[i] = static_cast<uint8_t>(0xa0 + i);
+        ngtcp2_settings settings{}; ngtcp2_settings_default(&settings);
+        settings.initial_ts = 0;
+        ngtcp2_transport_params params{}; ngtcp2_transport_params_default(&params);
+        params.initial_max_streams_bidi = 4;
+        ngtcp2_callbacks callbacks{};
+        callbacks.recv_client_initial = ngtcp2_crypto_recv_client_initial_cb;
+        callbacks.recv_crypto_data = &recv_crypto;
+        callbacks.handshake_completed = &handshake_done;
+        callbacks.encrypt = ngtcp2_crypto_encrypt_cb;
+        callbacks.decrypt = ngtcp2_crypto_decrypt_cb;
+        callbacks.hp_mask = ngtcp2_crypto_hp_mask_cb;
+        callbacks.update_key = ngtcp2_crypto_update_key_cb;
+        callbacks.delete_crypto_aead_ctx = ngtcp2_crypto_delete_crypto_aead_ctx_cb;
+        callbacks.delete_crypto_cipher_ctx = ngtcp2_crypto_delete_crypto_cipher_ctx_cb;
+        const int rv = ngtcp2_conn_server_new(&conn_, &header.scid, &server_scid, &path,
+                                              header.version, &callbacks, &settings, &params, nullptr, this);
+        if (rv != 0) { if (error) *error = "ngtcp2_conn_server_new failed"; return false; }
+        conn_ref_.get_conn = &ServerAdapter::get_conn;
+        conn_ref_.user_data = this;
+        ssl_ = SSL_new(ssl_ctx_);
+        SSL_set_app_data(ssl_, &conn_ref_);
+        if (ngtcp2_crypto_ossl_ctx_new(&crypto_ctx_, ssl_) != 0 ||
+            ngtcp2_crypto_ossl_configure_server_session(ssl_) != 0) {
+            if (error) *error = "QUIC server TLS callback setup failed";
+            return false;
+        }
+        ngtcp2_conn_set_tls_native_handle(conn_, crypto_ctx_);
+        quic_log("server_connection_created");
+        return true;
+    }
+
+    ServerOptions options_;
+    std::unique_ptr<yuan::net::UdpSocket> socket_;
+    uint16_t local_port_ = 0;
+    sockaddr_in local_addr_{};
+    SSL_CTX *ssl_ctx_ = nullptr;
+    SSL *ssl_ = nullptr;
+    ngtcp2_crypto_ossl_ctx *crypto_ctx_ = nullptr;
+    ngtcp2_conn *conn_ = nullptr;
+    ngtcp2_crypto_conn_ref conn_ref_{};
+    bool handshake_seen_ = false;
+};
+#endif
 }
 
 std::unique_ptr<Transport> make_transport() { return std::make_unique<Adapter>(); }
+std::unique_ptr<Server> make_server() {
+#if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+    return std::make_unique<ServerAdapter>();
+#else
+    return {};
+#endif
+}
 }
