@@ -30,6 +30,7 @@ constexpr quic_socket_t invalid_quic_socket = -1;
 #if YUAN_QUIC_HAS_NGTCP2
 #include <ngtcp2/ngtcp2.h>
 #if YUAN_QUIC_HAS_OPENSSL_BACKEND
+#include <ngtcp2/ngtcp2_crypto.h>
 #include <ngtcp2/ngtcp2_crypto_ossl.h>
 #include <openssl/ssl.h>
 #endif
@@ -54,6 +55,7 @@ public:
         phase_ = ConnectionPhase::quic_initializing;
 #if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
         if (!init_tls_session(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; return false; }
+        if (!init_ngtcp2_connection(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; return false; }
         if (error) *error = "ngtcp2 client connection initialization is pending";
 #else
         if (error) *error = "ngtcp2 library or OpenSSL QUIC backend is not linkable";
@@ -134,6 +136,49 @@ private:
     SSL_CTX *ssl_ctx_ = nullptr;
     SSL *ssl_ = nullptr;
     ngtcp2_crypto_ossl_ctx *crypto_ctx_ = nullptr;
+    ngtcp2_conn *conn_ = nullptr;
+    ngtcp2_crypto_conn_ref conn_ref_{};
+#endif
+
+#if YUAN_QUIC_HAS_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
+    static ngtcp2_conn *get_conn(ngtcp2_crypto_conn_ref *ref) {
+        return ref ? static_cast<Adapter *>(ref->user_data)->conn_ : nullptr;
+    }
+
+    bool init_ngtcp2_connection(std::string *error) {
+        ngtcp2_cid dcid{}, scid{};
+        dcid.datalen = NGTCP2_MIN_INITIAL_DCIDLEN;
+        scid.datalen = NGTCP2_MIN_INITIAL_DCIDLEN;
+        for (std::size_t i = 0; i < dcid.datalen; ++i) { dcid.data[i] = static_cast<uint8_t>(0x10 + i); scid.data[i] = static_cast<uint8_t>(0x80 + i); }
+
+        ngtcp2_path path{};
+        sockaddr_in local{}; local.sin_family = AF_INET; local.sin_addr.s_addr = htonl(INADDR_LOOPBACK); local.sin_port = htons(local_port_);
+        sockaddr_in remote{}; remote.sin_family = AF_INET; remote.sin_addr.s_addr = htonl(INADDR_LOOPBACK); remote.sin_port = htons(options_.port);
+        path.local.addr = reinterpret_cast<sockaddr *>(&local); path.local.addrlen = sizeof(local);
+        path.remote.addr = reinterpret_cast<sockaddr *>(&remote); path.remote.addrlen = sizeof(remote);
+        path.user_data = this;
+
+        ngtcp2_settings settings{}; ngtcp2_settings_default(&settings);
+        settings.initial_ts = 0;
+        ngtcp2_transport_params params{}; ngtcp2_transport_params_default(&params);
+        conn_ref_.get_conn = &Adapter::get_conn; conn_ref_.user_data = this;
+        SSL_set_app_data(ssl_, &conn_ref_);
+        ngtcp2_callbacks callbacks{};
+        callbacks.client_initial = ngtcp2_crypto_client_initial_cb;
+        callbacks.recv_crypto_data = ngtcp2_crypto_recv_crypto_data_cb;
+        callbacks.encrypt = ngtcp2_crypto_encrypt_cb;
+        callbacks.decrypt = ngtcp2_crypto_decrypt_cb;
+        callbacks.hp_mask = ngtcp2_crypto_hp_mask_cb;
+        callbacks.recv_retry = ngtcp2_crypto_recv_retry_cb;
+        callbacks.update_key = ngtcp2_crypto_update_key_cb;
+        callbacks.delete_crypto_aead_ctx = ngtcp2_crypto_delete_crypto_aead_ctx_cb;
+        callbacks.delete_crypto_cipher_ctx = ngtcp2_crypto_delete_crypto_cipher_ctx_cb;
+        const int rv = ngtcp2_conn_client_new(&conn_, &dcid, &scid, &path, NGTCP2_PROTO_VER_V1,
+                                              &callbacks, &settings, &params, nullptr, this);
+        if (rv != 0 || !conn_) { if (error) *error = "ngtcp2_conn_client_new failed"; return false; }
+        ngtcp2_conn_set_tls_native_handle(conn_, crypto_ctx_);
+        return true;
+    }
 #endif
 
     bool init_tls_session(std::string *error) {
