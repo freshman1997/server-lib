@@ -29,6 +29,10 @@ constexpr quic_socket_t invalid_quic_socket = -1;
 
 #if YUAN_QUIC_HAS_NGTCP2
 #include <ngtcp2/ngtcp2.h>
+#if YUAN_QUIC_HAS_OPENSSL_BACKEND
+#include <ngtcp2/ngtcp2_crypto_ossl.h>
+#include <openssl/ssl.h>
+#endif
 #endif
 
 namespace yuan::net::quic {
@@ -49,7 +53,8 @@ public:
         // QUIC internals from leaking into tunnel or product code.
         phase_ = ConnectionPhase::quic_initializing;
 #if YUAN_QUIC_CAN_LINK_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
-        if (error) *error = "ngtcp2 client initialization is pending TLS callback wiring";
+        if (!init_tls_session(error)) { phase_ = ConnectionPhase::failed; state_ = State::failed; return false; }
+        if (error) *error = "ngtcp2 client connection initialization is pending";
 #else
         if (error) *error = "ngtcp2 library or OpenSSL QUIC backend is not linkable";
 #endif
@@ -99,6 +104,7 @@ public:
     }
     uint16_t local_port() const noexcept override { return local_port_; }
     ConnectionPhase connection_phase() const noexcept override { return phase_; }
+    bool tls_session_ready() const noexcept override { return tls_ready_; }
     void close() noexcept override {
         if (socket_ != invalid_quic_socket) {
 #ifdef _WIN32
@@ -107,7 +113,15 @@ public:
             ::close(socket_);
 #endif
         }
-        socket_ = invalid_quic_socket; local_port_ = 0; state_ = State::disabled; phase_ = ConnectionPhase::idle;
+        socket_ = invalid_quic_socket; local_port_ = 0; state_ = State::disabled; phase_ = ConnectionPhase::idle; tls_ready_ = false;
+#if YUAN_QUIC_HAS_OPENSSL_BACKEND
+        if (crypto_ctx_) ngtcp2_crypto_ossl_ctx_del(crypto_ctx_);
+        crypto_ctx_ = nullptr;
+        if (ssl_) SSL_free(ssl_);
+        ssl_ = nullptr;
+        if (ssl_ctx_) SSL_CTX_free(ssl_ctx_);
+        ssl_ctx_ = nullptr;
+#endif
     }
 private:
     Options options_;
@@ -115,6 +129,35 @@ private:
     quic_socket_t socket_ = invalid_quic_socket;
     uint16_t local_port_ = 0;
     ConnectionPhase phase_ = ConnectionPhase::idle;
+    bool tls_ready_ = false;
+#if YUAN_QUIC_HAS_OPENSSL_BACKEND
+    SSL_CTX *ssl_ctx_ = nullptr;
+    SSL *ssl_ = nullptr;
+    ngtcp2_crypto_ossl_ctx *crypto_ctx_ = nullptr;
+#endif
+
+    bool init_tls_session(std::string *error) {
+#if YUAN_QUIC_HAS_OPENSSL_BACKEND
+        OPENSSL_init_ssl(0, nullptr);
+        ssl_ctx_ = SSL_CTX_new(TLS_client_method());
+        if (!ssl_ctx_) { if (error) *error = "QUIC TLS SSL_CTX creation failed"; return false; }
+        SSL_CTX_set_min_proto_version(ssl_ctx_, TLS1_3_VERSION);
+        if (options_.verify_peer) {
+            SSL_CTX_set_verify(ssl_ctx_, SSL_VERIFY_PEER, nullptr);
+            if (SSL_CTX_set_default_verify_paths(ssl_ctx_) != 1) { if (error) *error = "QUIC TLS trust store initialization failed"; return false; }
+        } else {
+            SSL_CTX_set_verify(ssl_ctx_, SSL_VERIFY_NONE, nullptr);
+        }
+        ssl_ = SSL_new(ssl_ctx_);
+        if (!ssl_) { if (error) *error = "QUIC TLS SSL creation failed"; return false; }
+        if (!options_.server_name.empty() && SSL_set_tlsext_host_name(ssl_, options_.server_name.c_str()) != 1) { if (error) *error = "QUIC TLS SNI setup failed"; return false; }
+        if (ngtcp2_crypto_ossl_ctx_new(&crypto_ctx_, ssl_) != 0 || ngtcp2_crypto_ossl_configure_client_session(ssl_) != 0) { if (error) *error = "QUIC TLS callback setup failed"; return false; }
+        tls_ready_ = true;
+        return true;
+#else
+        (void) error; return false;
+#endif
+    }
 
     bool open_socket(std::string *error) {
         socket_ = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
