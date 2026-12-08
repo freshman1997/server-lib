@@ -67,16 +67,17 @@ public:
             }
         }
         role_ = role;
+        verify_peer_ = options.verify_peer;
         return true;
     }
 
     bool handshake(std::string *error) override {
         if (!ssl_) { set_error(error, "TLS channel is not initialized"); return false; }
         if (SSL_do_handshake(ssl_.get()) != 1) { set_error(error, "TLS handshake failed"); return false; }
-        if (role_ == SecureChannelRole::client && SSL_get_verify_result(ssl_.get()) != X509_V_OK) {
+        if (role_ == SecureChannelRole::client && verify_peer_ && SSL_get_verify_result(ssl_.get()) != X509_V_OK) {
             set_error(error, "TLS peer certificate verification failed"); return false;
         }
-        verified_ = SSL_get_verify_result(ssl_.get()) == X509_V_OK;
+        verified_ = !verify_peer_ || SSL_get_verify_result(ssl_.get()) == X509_V_OK;
         return true;
     }
 
@@ -94,7 +95,7 @@ public:
         X509_free(cert);
         return subject;
     }
-    void close() noexcept override { ssl_.reset(); ctx_.reset(); verified_ = false; }
+    void close() noexcept override { ssl_.reset(); ctx_.reset(); verified_ = false; verify_peer_ = true; }
 
 private:
     int io(bool writing, void *buffer, std::size_t size, std::string *error) {
@@ -110,6 +111,7 @@ private:
     std::unique_ptr<SSL, SslDeleter> ssl_;
     SecureChannelRole role_ = SecureChannelRole::client;
     bool verified_ = false;
+    bool verify_peer_ = true;
 };
 }
 

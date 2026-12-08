@@ -25,6 +25,11 @@ struct ServerOptions {
     std::string private_key_file;
 };
 
+struct StreamData {
+    int64_t stream_id = -1;
+    std::vector<uint8_t> data;
+};
+
 class Transport {
 public:
     virtual ~Transport() = default;
@@ -36,6 +41,8 @@ public:
     virtual bool has_received_stream_data() const noexcept = 0;
     virtual int64_t received_stream_id() const noexcept = 0;
     virtual const std::vector<uint8_t> &received_stream_data() const noexcept = 0;
+    virtual void clear_received_stream_data() noexcept = 0;
+    virtual std::vector<StreamData> take_received_streams() = 0;
     virtual bool build_initial_packet(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
     virtual bool send_initial_packet(std::string *error = nullptr) = 0;
     virtual bool tls_session_ready() const noexcept = 0;
@@ -60,6 +67,8 @@ public:
     virtual bool has_received_stream_data() const noexcept = 0;
     virtual int64_t received_stream_id() const noexcept = 0;
     virtual const std::vector<uint8_t> &received_stream_data() const noexcept = 0;
+    virtual void clear_received_stream_data() noexcept = 0;
+    virtual std::vector<StreamData> take_received_streams() = 0;
     virtual uint16_t local_port() const noexcept = 0;
     virtual void close() noexcept = 0;
 };

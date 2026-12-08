@@ -29,6 +29,8 @@ void close(Socket s) noexcept { if(s==invalid_socket)return;
  ::close(n(s));
 #endif
 }
+void shutdown_read(Socket s) noexcept { if(s==invalid_socket)return; ::shutdown(n(s), 0); }
+void shutdown_write(Socket s) noexcept { if(s==invalid_socket)return; ::shutdown(n(s), 1); }
 Socket connect(const std::string &host,uint16_t port,std::string *e){addrinfo h{};h.ai_family=AF_UNSPEC;h.ai_socktype=SOCK_STREAM;addrinfo*r=nullptr;if(getaddrinfo(host.c_str(),std::to_string(port).c_str(),&h,&r)!=0){err(e,"getaddrinfo failed");return invalid_socket;}Socket out=invalid_socket;for(auto*i=r;i;i=i->ai_next){Socket s=static_cast<Socket>(::socket(i->ai_family,i->ai_socktype,i->ai_protocol));if(s==invalid_socket)continue;if(::connect(n(s),i->ai_addr,static_cast<int>(i->ai_addrlen))==0){out=s;break;}close(s);}freeaddrinfo(r);if(out==invalid_socket)err(e,"connect failed");return out;}
 Socket listen(const std::string &host,uint16_t port,std::string *e){addrinfo h{};h.ai_family=AF_UNSPEC;h.ai_socktype=SOCK_STREAM;h.ai_flags=AI_PASSIVE;addrinfo*r=nullptr;if(getaddrinfo(host.empty()?nullptr:host.c_str(),std::to_string(port).c_str(),&h,&r)!=0){err(e,"getaddrinfo failed");return invalid_socket;}Socket out=invalid_socket;for(auto*i=r;i;i=i->ai_next){Socket s=static_cast<Socket>(::socket(i->ai_family,i->ai_socktype,i->ai_protocol));if(s==invalid_socket)continue;int y=1;setsockopt(n(s),SOL_SOCKET,SO_REUSEADDR,reinterpret_cast<const char*>(&y),sizeof(y));if(::bind(n(s),i->ai_addr,static_cast<int>(i->ai_addrlen))==0&&::listen(n(s),32)==0){out=s;break;}close(s);}freeaddrinfo(r);if(out==invalid_socket)err(e,"listen failed");return out;}
 Socket accept(Socket s){sockaddr_storage a{};
