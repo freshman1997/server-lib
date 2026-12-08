@@ -1,5 +1,6 @@
 #include "quic_transport.h"
 #include "net/socket/udp_socket.h"
+#include "logger.h"
 
 #include <array>
 #include <cerrno>
@@ -31,9 +32,8 @@
 namespace yuan::net::quic {
 namespace {
 void quic_log(const char *event, const std::string &detail = {}) {
-    std::cerr << "[quic] " << event;
-    if (!detail.empty()) std::cerr << " detail=" << detail;
-    std::cerr << '\n';
+    if (detail.empty()) LOG_INFO("[quic] {}", event);
+    else LOG_INFO("[quic] {} detail={}", event, detail);
 }
 
 #if YUAN_QUIC_HAS_NGTCP2

@@ -24,4 +24,7 @@ target_include_directories(${PROJECT_NAME}
 # NetLogger 独立子库（依赖 Logger + Core，可选链接）
 # 解决 Core ↔ Logger 循环依赖问题
 # ============================================================
-add_subdirectory(net)
+option(YUAN_LOGGER_BUILD_NET "Build optional network logger extension" OFF)
+if (YUAN_LOGGER_BUILD_NET)
+    add_subdirectory(net)
+endif()
