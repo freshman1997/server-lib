@@ -633,4 +633,11 @@ std::unique_ptr<Server> make_server() {
     return {};
 #endif
 }
+
+std::unique_ptr<ServerEndpoint> make_server_endpoint() {
+    // The endpoint implementation is enabled only when the ngtcp2 backend is
+    // available.  Until the connection demultiplexer is constructed, callers
+    // must keep using the legacy single-connection facade above.
+    return {};
+}
 }
