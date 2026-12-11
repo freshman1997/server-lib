@@ -9,6 +9,12 @@
 #elif defined(__APPLE__)
 #include <libkern/OSByteOrder.h>
 #include <netinet/in.h>
+#ifdef htonll
+#undef htonll
+#endif
+#ifdef ntohll
+#undef ntohll
+#endif
 #else
 #include <arpa/inet.h>
 #include <byteswap.h>

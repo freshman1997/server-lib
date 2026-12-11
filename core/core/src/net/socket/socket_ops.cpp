@@ -90,6 +90,12 @@ namespace yuan::net::socket
     int create_ipv4_tcp_socket(bool noneBlock)
     {
         int fd = create_ipv4_socket(SOCK_STREAM, IPPROTO_TCP);
+#ifdef SO_NOSIGPIPE
+        if (fd >= 0) {
+            int on = 1;
+            ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+        }
+#endif
         if (fd >= 0 && noneBlock) {
             set_none_block(fd, true);
         }
@@ -130,6 +136,10 @@ namespace yuan::net::socket
 #endif
         int fd = ::socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
         if (fd >= 0) {
+#ifdef SO_NOSIGPIPE
+            int on = 1;
+            ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#endif
             set_ipv6_only(fd, false);
             if (noneBlock) {
                 set_none_block(fd, true);
