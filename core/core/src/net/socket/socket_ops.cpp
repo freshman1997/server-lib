@@ -13,6 +13,7 @@
 #include <netinet/tcp.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <poll.h>
 #include <fcntl.h>
 #include <cstring>
 #endif
@@ -29,10 +30,7 @@ namespace yuan::net::socket
 
         struct WinsockAutoRuntime
         {
-            WinsockAutoRuntime()
-                : initialized_(ensure_winsock_initialized())
-            {
-            }
+            WinsockAutoRuntime() : initialized_(ensure_winsock_initialized()) {}
 
             ~WinsockAutoRuntime()
             {
@@ -56,7 +54,7 @@ namespace yuan::net::socket
         }
 
         const WinsockAutoRuntime g_winsock_auto_runtime{};
-    }
+    } // namespace
 #endif
 
     bool initialize(std::string *error)
@@ -185,7 +183,7 @@ namespace yuan::net::socket
 #endif
     }
 
-    int bind(int fd, const InetAddress & addr)
+    int bind(int fd, const InetAddress &addr)
     {
         sockaddr_storage saddr = addr.to_sockaddr();
         socklen_t len = addr.is_ipv6() ? sizeof(::sockaddr_in6) : sizeof(::sockaddr_in);
@@ -197,14 +195,14 @@ namespace yuan::net::socket
         return ::listen(fd, backlog);
     }
 
-    int accept(int fd, sockaddr_storage & peer_addr)
+    int accept(int fd, sockaddr_storage &peer_addr)
     {
         socklen_t ssz = static_cast<socklen_t>(sizeof(peer_addr));
         ::memset(&peer_addr, 0, sizeof(peer_addr));
         return ::accept(fd, reinterpret_cast<sockaddr *>(&peer_addr), &ssz);
     }
 
-    int connect(int fd, const InetAddress & addr)
+    int connect(int fd, const InetAddress &addr)
     {
         sockaddr_storage saddr = addr.to_sockaddr();
         socklen_t len = addr.is_ipv6() ? sizeof(::sockaddr_in6) : sizeof(::sockaddr_in);
@@ -236,16 +234,14 @@ namespace yuan::net::socket
 #ifndef _WIN32
         (void)exclusive;
         int optval = on ? 1 : 0;
-        return ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR,
-                            &optval, static_cast<socklen_t>(sizeof optval)) == 0;
+        return ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &optval, static_cast<socklen_t>(sizeof optval)) == 0;
 #else
         u_long optval = on ? 1 : 0;
         if (!exclusive) {
-            return ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR,
-                                reinterpret_cast<char *>(&optval), sizeof(optval)) == 0;
+            return ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<char *>(&optval), sizeof(optval)) == 0;
         } else {
-            return ::setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
-                                reinterpret_cast<char *>(&optval), sizeof(optval)) == 0;
+            return ::setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char *>(&optval),
+                                sizeof(optval)) == 0;
         }
 
 #endif
@@ -256,8 +252,7 @@ namespace yuan::net::socket
 #ifndef _WIN32
 #ifdef SO_REUSEPORT
         int optval = on ? 1 : 0;
-        return ::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT,
-                            &optval, static_cast<socklen_t>(sizeof optval)) == 0;
+        return ::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &optval, static_cast<socklen_t>(sizeof optval)) == 0;
 #else
         return !on;
 #endif
@@ -285,12 +280,10 @@ namespace yuan::net::socket
     {
 #ifndef _WIN32
         int optval = on ? 1 : 0;
-        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
-                     &optval, static_cast<socklen_t>(sizeof optval));
+        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &optval, static_cast<socklen_t>(sizeof optval));
 #else
         u_long optval = on ? 1 : 0;
-        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
-                     (char *)&optval, sizeof(optval));
+        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (char *)&optval, sizeof(optval));
 #endif
     }
 
@@ -298,12 +291,10 @@ namespace yuan::net::socket
     {
 #ifndef _WIN32
         int optval = on ? 1 : 0;
-        ::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE,
-                     &optval, static_cast<socklen_t>(sizeof optval));
+        ::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &optval, static_cast<socklen_t>(sizeof optval));
 #else
         u_long optval = on ? 1 : 0;
-        ::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE,
-                     (char *)&optval, sizeof(optval));
+        ::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (char *)&optval, sizeof(optval));
 #endif
     }
 
@@ -322,11 +313,10 @@ namespace yuan::net::socket
     {
         int optval = on ? 1 : 0;
 #ifdef _WIN32
-        ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY,
-                     reinterpret_cast<const char *>(&optval), static_cast<int>(sizeof(optval)));
+        ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char *>(&optval),
+                     static_cast<int>(sizeof(optval)));
 #else
-        ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY,
-                     &optval, static_cast<socklen_t>(sizeof(optval)));
+        ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &optval, static_cast<socklen_t>(sizeof(optval)));
 #endif
     }
 
@@ -361,8 +351,7 @@ namespace yuan::net::socket
         }
 #ifdef _WIN32
         DWORD tv = timeout_ms;
-        return ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO,
-                            reinterpret_cast<const char *>(&tv), sizeof(tv)) == 0;
+        return ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char *>(&tv), sizeof(tv)) == 0;
 #else
         timeval tv{};
         tv.tv_sec = static_cast<long>(timeout_ms / 1000);
@@ -378,8 +367,7 @@ namespace yuan::net::socket
         }
         int optval = on ? 1 : 0;
 #ifdef _WIN32
-        return ::setsockopt(fd, SOL_SOCKET, SO_BROADCAST,
-                            reinterpret_cast<const char *>(&optval), sizeof(optval)) == 0;
+        return ::setsockopt(fd, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char *>(&optval), sizeof(optval)) == 0;
 #else
         return ::setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &optval, sizeof(optval)) == 0;
 #endif
@@ -391,8 +379,7 @@ namespace yuan::net::socket
             return false;
         }
 #ifdef _WIN32
-        return ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF,
-                            reinterpret_cast<const char *>(&bytes), sizeof(bytes)) == 0;
+        return ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char *>(&bytes), sizeof(bytes)) == 0;
 #else
         return ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes)) == 0;
 #endif
@@ -404,8 +391,7 @@ namespace yuan::net::socket
             return false;
         }
 #ifdef _WIN32
-        return ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF,
-                            reinterpret_cast<const char *>(&bytes), sizeof(bytes)) == 0;
+        return ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char *>(&bytes), sizeof(bytes)) == 0;
 #else
         return ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bytes, sizeof(bytes)) == 0;
 #endif
@@ -419,9 +405,8 @@ namespace yuan::net::socket
 #ifdef _WIN32
         BOOL new_behavior = FALSE;
         DWORD bytes_returned = 0;
-        return ::WSAIoctl(static_cast<SOCKET>(fd), SIO_UDP_CONNRESET,
-                          &new_behavior, sizeof(new_behavior),
-                          nullptr, 0, &bytes_returned, nullptr, nullptr) == 0;
+        return ::WSAIoctl(static_cast<SOCKET>(fd), SIO_UDP_CONNRESET, &new_behavior, sizeof(new_behavior), nullptr, 0,
+                          &bytes_returned, nullptr, nullptr) == 0;
 #else
         return true;
 #endif
@@ -435,8 +420,8 @@ namespace yuan::net::socket
         int so_err = 0;
 #ifdef _WIN32
         int optlen = sizeof(so_err);
-        if (::getsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_ERROR,
-                         reinterpret_cast<char *>(&so_err), &optlen) != 0) {
+        if (::getsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&so_err), &optlen) !=
+            0) {
             return get_last_error();
         }
 #else
@@ -642,6 +627,8 @@ namespace yuan::net::socket
         }
 #ifdef _WIN32
         return ::send(fd, reinterpret_cast<const char *>(data), static_cast<int>(size), 0);
+#elif defined(MSG_NOSIGNAL)
+        return static_cast<int>(::send(fd, data, size, MSG_NOSIGNAL));
 #else
         return static_cast<int>(::send(fd, data, size, 0));
 #endif
@@ -653,14 +640,14 @@ namespace yuan::net::socket
             return -1;
         }
         const sockaddr_storage saddr = peer.to_sockaddr();
-        const int len = peer.is_ipv6() ? static_cast<int>(sizeof(::sockaddr_in6))
-                                       : static_cast<int>(sizeof(::sockaddr_in));
+        const int len =
+            peer.is_ipv6() ? static_cast<int>(sizeof(::sockaddr_in6)) : static_cast<int>(sizeof(::sockaddr_in));
 #ifdef _WIN32
-        return ::sendto(static_cast<SOCKET>(fd), reinterpret_cast<const char *>(data),
-                        static_cast<int>(size), 0, reinterpret_cast<const sockaddr *>(&saddr), len);
+        return ::sendto(static_cast<SOCKET>(fd), reinterpret_cast<const char *>(data), static_cast<int>(size), 0,
+                        reinterpret_cast<const sockaddr *>(&saddr), len);
 #else
-        return static_cast<int>(::sendto(fd, data, size, 0, reinterpret_cast<const sockaddr *>(&saddr),
-                                         static_cast<socklen_t>(len)));
+        return static_cast<int>(
+            ::sendto(fd, data, size, 0, reinterpret_cast<const sockaddr *>(&saddr), static_cast<socklen_t>(len)));
 #endif
     }
 
@@ -672,12 +659,11 @@ namespace yuan::net::socket
         sockaddr_storage saddr{};
 #ifdef _WIN32
         int slen = static_cast<int>(sizeof(saddr));
-        const int n = ::recvfrom(static_cast<SOCKET>(fd), reinterpret_cast<char *>(data),
-                                 static_cast<int>(size), 0, reinterpret_cast<sockaddr *>(&saddr), &slen);
+        const int n = ::recvfrom(static_cast<SOCKET>(fd), reinterpret_cast<char *>(data), static_cast<int>(size), 0,
+                                 reinterpret_cast<sockaddr *>(&saddr), &slen);
 #else
         socklen_t slen = static_cast<socklen_t>(sizeof(saddr));
-        const int n = static_cast<int>(::recvfrom(fd, data, size, 0,
-                                                  reinterpret_cast<sockaddr *>(&saddr), &slen));
+        const int n = static_cast<int>(::recvfrom(fd, data, size, 0, reinterpret_cast<sockaddr *>(&saddr), &slen));
 #endif
         if (n >= 0 && peer) {
             *peer = InetAddress(saddr);
@@ -701,11 +687,7 @@ namespace yuan::net::socket
     bool write_all(int fd, const uint8_t *data, std::size_t size)
     {
         while (size > 0) {
-#ifdef _WIN32
-            const int n = ::send(fd, reinterpret_cast<const char *>(data), static_cast<int>(size), 0);
-#else
-            const int n = static_cast<int>(::send(fd, data, size, 0));
-#endif
+            const int n = send_some(fd, data, size);
             if (n <= 0) {
                 return false;
             }
@@ -714,4 +696,4 @@ namespace yuan::net::socket
         }
         return true;
     }
-}
+} // namespace yuan::net::socket

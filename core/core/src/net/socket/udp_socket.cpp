@@ -1,21 +1,13 @@
 #include "net/socket/udp_socket.h"
 #include "net/socket/socket_ops.h"
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <sys/socket.h>
-#endif
-
 namespace yuan::net
 {
     static constexpr int kInvalidSocket = -1;
 
-    UdpSocket::UdpSocket(const InetAddress &local)
-        : local_address_(local)
+    UdpSocket::UdpSocket(const InetAddress &local) : local_address_(local)
     {
-        fd_ = socket::create_ipv4_udp_socket(false);
+        fd_ = local_address_.is_ipv6() ? socket::create_ipv6_udp_socket(false) : socket::create_ipv4_udp_socket(false);
     }
 
     UdpSocket::~UdpSocket()
@@ -69,12 +61,7 @@ namespace yuan::net
 
     int UdpSocket::send_to(const InetAddress &peer, const uint8_t *data, std::size_t size)
     {
-        if (!valid() || !data) {
-            return -1;
-        }
-        const auto address = peer.to_ipv4_address();
-        return static_cast<int>(::sendto(fd_, reinterpret_cast<const char *>(data), static_cast<int>(size), 0,
-                                         reinterpret_cast<const sockaddr *>(&address), sizeof(address)));
+        return socket::send_to(fd_, peer, data, size);
     }
 
     int UdpSocket::receive(UdpDatagram &out, std::size_t max_size)
@@ -83,19 +70,9 @@ namespace yuan::net
             return -1;
         }
         out.payload.resize(max_size);
-        sockaddr_storage peer{};
-#ifdef _WIN32
-        int peer_size = sizeof(peer);
-        const int received = ::recvfrom(static_cast<SOCKET>(fd_), reinterpret_cast<char *>(out.payload.data()),
-                                        static_cast<int>(max_size), 0, reinterpret_cast<sockaddr *>(&peer), &peer_size);
-#else
-        socklen_t peer_size = sizeof(peer);
-        const int received = static_cast<int>(::recvfrom(fd_, out.payload.data(), max_size, 0,
-                                                          reinterpret_cast<sockaddr *>(&peer), &peer_size));
-#endif
+        const int received = socket::recv_from(fd_, out.payload.data(), max_size, &out.peer);
         if (received >= 0) {
             out.payload.resize(static_cast<std::size_t>(received));
-            out.peer = InetAddress(peer);
         } else {
             out.payload.clear();
         }

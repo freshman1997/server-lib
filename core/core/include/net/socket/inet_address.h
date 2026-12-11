@@ -1,5 +1,7 @@
 #ifndef __INET_ADDRESS_H__
 #define __INET_ADDRESS_H__
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -107,6 +109,9 @@ namespace yuan::net
         static bool is_valid_ipv4(const std::string &ip);
 
         static bool is_valid_ipv6(const std::string &ip);
+
+        // Returns the number of network-order bytes written, or zero for an invalid address.
+        static std::size_t parse_ip_bytes(const std::string &ip, std::array<uint8_t, 16> &bytes);
 
         static std::string from_ipv4_net(uint32_t net_ip);
 

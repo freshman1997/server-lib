@@ -324,6 +324,22 @@ namespace yuan::net
         return ::inet_pton(AF_INET6, ip.c_str(), &addr6) == 1;
     }
 
+    std::size_t InetAddress::parse_ip_bytes(const std::string &ip, std::array<uint8_t, 16> &bytes)
+    {
+        in_addr addr4{};
+        if (::inet_pton(AF_INET, ip.c_str(), &addr4) == 1) {
+            std::memcpy(bytes.data(), &addr4.s_addr, 4);
+            return 4;
+        }
+
+        in6_addr addr6{};
+        if (::inet_pton(AF_INET6, ip.c_str(), &addr6) == 1) {
+            std::memcpy(bytes.data(), &addr6, bytes.size());
+            return bytes.size();
+        }
+        return 0;
+    }
+
     std::string InetAddress::from_ipv4_net(uint32_t net_ip)
     {
         in_addr addr4{};
