@@ -93,36 +93,59 @@ bool FrameDecoder::append(const uint8_t *data, std::size_t size,
     if (size == 0) {
         return true;
     }
-    if (!data || size > std::numeric_limits<std::size_t>::max() - buffer_.size()) {
+    if (!data) {
         set_error(error, "invalid tunnel decoder input");
         return false;
     }
+    if (read_offset_ > 0 && read_offset_ == buffer_.size()) {
+        buffer_.clear();
+        read_offset_ = 0;
+    }
+    if (size > std::numeric_limits<std::size_t>::max() - buffer_.size()) {
+        if (read_offset_ > 0) {
+            buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(read_offset_));
+            read_offset_ = 0;
+        }
+        if (size > std::numeric_limits<std::size_t>::max() - buffer_.size()) {
+            set_error(error, "invalid tunnel decoder input");
+            return false;
+        }
+    }
     buffer_.insert(buffer_.end(), data, data + size);
 
-    while (buffer_.size() >= kHeaderSize) {
-        if (!std::equal(kMagic.begin(), kMagic.end(), buffer_.begin()) || buffer_[4] != kVersion) {
+    while (buffer_.size() - read_offset_ >= kHeaderSize) {
+        const uint8_t *cur = buffer_.data() + read_offset_;
+        if (!std::equal(kMagic.begin(), kMagic.end(), cur) || cur[4] != kVersion) {
             set_error(error, "invalid tunnel decoder header");
             reset();
             return false;
         }
-        const uint32_t payload_size = get_u32(buffer_.data() + 28);
-        if (payload_size > max_payload_size_) {
+        const uint32_t payload_size = get_u32(cur + 28);
+        if (payload_size > max_payload_size_ || payload_size > kMaxPayloadSize) {
             set_error(error, "tunnel decoder payload limit exceeded");
             reset();
             return false;
         }
         const std::size_t frame_size = kHeaderSize + static_cast<std::size_t>(payload_size);
-        if (buffer_.size() < frame_size) {
+        if (buffer_.size() - read_offset_ < frame_size) {
             break;
         }
-        std::vector<uint8_t> bytes(buffer_.begin(), buffer_.begin() + frame_size);
         Frame frame;
-        if (!decode_frame(bytes, frame, error)) {
-            reset();
-            return false;
-        }
+        frame.type = static_cast<FrameType>(cur[5]);
+        frame.flags = get_u16(cur + 6);
+        std::copy(cur + 8, cur + 24, frame.session_id.begin());
+        frame.stream_id = get_u32(cur + 24);
+        frame.payload.assign(cur + kHeaderSize, cur + frame_size);
         out_frames.push_back(std::move(frame));
-        buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(frame_size));
+        read_offset_ += frame_size;
+    }
+
+    if (read_offset_ == buffer_.size()) {
+        buffer_.clear();
+        read_offset_ = 0;
+    } else if (read_offset_ >= 64u * 1024u && read_offset_ * 2 >= buffer_.size()) {
+        buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(read_offset_));
+        read_offset_ = 0;
     }
     return true;
 }
@@ -136,10 +159,11 @@ bool FrameDecoder::append(const std::vector<uint8_t> &data,
 void FrameDecoder::reset()
 {
     buffer_.clear();
+    read_offset_ = 0;
 }
 
 std::size_t FrameDecoder::buffered_bytes() const noexcept
 {
-    return buffer_.size();
+    return buffer_.size() - read_offset_;
 }
 }

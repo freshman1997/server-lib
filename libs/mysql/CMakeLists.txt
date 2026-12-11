@@ -45,11 +45,14 @@ endif()
 if(EXISTS "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/CMakeLists.txt")
     include(ExternalProject)
 
-    # Keep compiler-specific fixes out of the checked-out third-party source.
+    # Stage sources only when the external client target is built. In particular,
+    # reconfiguring an unrelated target must not copy the entire MySQL tree.
     set(_yuan_mysql_source_dir "${CMAKE_BINARY_DIR}/_deps/mysql-client-source")
-    file(REMOVE_RECURSE "${_yuan_mysql_source_dir}")
-    file(COPY "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/" DESTINATION "${_yuan_mysql_source_dir}"
-        PATTERN ".git" EXCLUDE)
+    get_filename_component(_yuan_mysql_input_real "${YUAN_MYSQL_CLIENT_SOURCE_DIR}" REALPATH)
+    get_filename_component(_yuan_mysql_stage_real "${_yuan_mysql_source_dir}" REALPATH)
+    if(_yuan_mysql_input_real STREQUAL _yuan_mysql_stage_real)
+        message(FATAL_ERROR "YUAN_MYSQL_CLIENT_SOURCE_DIR must refer to the original MySQL sources, not the staged copy")
+    endif()
 
     set(_yuan_mysql_build_dir "${CMAKE_BINARY_DIR}/_deps/mysql-client-build")
     set(_yuan_mysql_install_dir "${CMAKE_BINARY_DIR}/_deps/mysql-client-install")
@@ -94,7 +97,7 @@ if(EXISTS "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/CMakeLists.txt")
         -DWITH_TESTS=OFF
         -DWITH_DOCS=OFF)
 
-    if(EXISTS "${_yuan_mysql_source_dir}/sql/auth/sha2_password_common.cc")
+    if(EXISTS "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/sql/auth/sha2_password_common.cc")
         set(_yuan_mysql_is_server_source TRUE)
         if(NOT YUAN_MYSQL_OPENSSL_SOURCE_DIR)
             message(FATAL_ERROR
@@ -169,14 +172,14 @@ if(EXISTS "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/CMakeLists.txt")
         endif()
     endif()
 
+    set(_yuan_mysql_stage_script "${CMAKE_CURRENT_LIST_DIR}/cmake/stage_mysql_source.cmake")
+    set(_yuan_mysql_patch_script "")
+    file(SHA256 "${_yuan_mysql_stage_script}" _yuan_mysql_stage_revision)
     if(_yuan_mysql_is_server_source AND MINGW)
-        # Apply after each staged copy: ExternalProject's patch stamp may
-        # otherwise skip patches when the parent project is reconfigured.
-        set(MYSQL_SOURCE_DIR "${_yuan_mysql_source_dir}")
-        include("${CMAKE_CURRENT_LIST_DIR}/cmake/patch_mysql_server_mingw.cmake")
-        unset(MYSQL_SOURCE_DIR)
+        set(_yuan_mysql_patch_script "${CMAKE_CURRENT_LIST_DIR}/cmake/patch_mysql_server_mingw.cmake")
+        file(SHA256 "${_yuan_mysql_patch_script}" _yuan_mysql_patch_revision)
+        string(APPEND _yuan_mysql_stage_revision "-${_yuan_mysql_patch_revision}")
     endif()
-    set(_yuan_mysql_patch_command "")
 
     set(_yuan_mysql_library_candidates
         "${_yuan_mysql_build_dir}/archive_output_directory/${CMAKE_STATIC_LIBRARY_PREFIX}mysqlclient${CMAKE_STATIC_LIBRARY_SUFFIX}"
@@ -194,7 +197,12 @@ if(EXISTS "${YUAN_MYSQL_CLIENT_SOURCE_DIR}/CMakeLists.txt")
         SOURCE_DIR "${_yuan_mysql_source_dir}"
         BINARY_DIR "${_yuan_mysql_build_dir}"
         INSTALL_DIR "${_yuan_mysql_install_dir}"
-        PATCH_COMMAND ${_yuan_mysql_patch_command}
+        DOWNLOAD_COMMAND ${CMAKE_COMMAND}
+            "-DMYSQL_INPUT_DIR=${YUAN_MYSQL_CLIENT_SOURCE_DIR}"
+            "-DMYSQL_SOURCE_DIR=<SOURCE_DIR>"
+            "-DMYSQL_PATCH_SCRIPT=${_yuan_mysql_patch_script}"
+            "-DMYSQL_STAGE_REVISION=${_yuan_mysql_stage_revision}"
+            -P "${_yuan_mysql_stage_script}"
         CMAKE_ARGS ${_yuan_mysql_cmake_args}
         BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target mysqlclient
         INSTALL_COMMAND ""

@@ -1,6 +1,7 @@
 #ifndef __POLLER_H__
 #define __POLLER_H__
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace yuan::net 
@@ -17,6 +18,8 @@ namespace yuan::net
     class Poller
     {
     public:
+        static std::unique_ptr<Poller> create_default();
+
         virtual ~Poller() {}
 
         virtual bool init() = 0;

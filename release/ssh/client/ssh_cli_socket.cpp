@@ -1,19 +1,20 @@
 #include "ssh_cli_socket.h"
 
+#include "net/channel/channel.h"
+#include "net/poller/poll_poller.h"
+#include "net/poller/poller.h"
 #include "platform/native_platform.h"
 #include "ssh_cli_terminal.h"
 
 #include <array>
 #include <chrono>
 #include <cstdlib>
-#include <thread>
 
 #ifdef _WIN32
 #include <ws2tcpip.h>
 #else
 #include <fcntl.h>
 #include <netdb.h>
-#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -100,16 +101,17 @@ namespace yuan::release_ssh::client
             return false;
         }
 
-        fd_set readfds;
-        FD_ZERO(&readfds);
-        FD_SET(fd, &readfds);
-        timeval tv{};
-#ifdef _WIN32
-        const int rc = select(0, &readfds, nullptr, nullptr, &tv);
-#else
-        const int rc = select(fd + 1, &readfds, nullptr, nullptr, &tv);
-#endif
-        return rc > 0 && FD_ISSET(fd, &readfds);
+        auto poller = yuan::net::Poller::create_default();
+        if (!poller || !poller->init()) {
+            return false;
+        }
+        yuan::net::Channel ch(static_cast<int>(fd));
+        ch.enable_read();
+        poller->update_channel(&ch);
+        std::vector<yuan::net::PollEvent> events;
+        poller->poll(0, events);
+        poller->remove_channel(&ch);
+        return !events.empty();
     }
 
     bool socket_would_block_last_error()
@@ -385,48 +387,70 @@ namespace yuan::release_ssh::client
                                  int timeout_ms)
     {
         ClientIoReady ready;
+        // poll(2) also accepts regular files redirected to stdin; epoll does not.
+        auto poller = std::make_unique<yuan::net::PollPoller>();
+        if (fd == kInvalidSocket || !poller->init()) {
+            return ready;
+        }
+        yuan::net::Channel sock_ch(static_cast<int>(fd));
+        sock_ch.enable_read();
+        poller->update_channel(&sock_ch);
 #ifdef _WIN32
         ready.stdin_ready = watch_stdin && stdin_has_data_nonblocking();
-        if (socket_read_ready(fd)) {
+        std::vector<yuan::net::PollEvent> events;
+        poller->poll(0, events);
+        if (!events.empty()) {
             ready.socket_ready = true;
+            poller->remove_channel(&sock_ch);
             return ready;
         }
         if (ready.stdin_ready || timeout_ms <= 0) {
+            poller->remove_channel(&sock_ch);
+            return ready;
+        }
+        if (!watch_stdin) {
+            poller->poll(static_cast<uint32_t>(timeout_ms), events);
+            ready.socket_ready = !events.empty();
+            poller->remove_channel(&sock_ch);
             return ready;
         }
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
         while (std::chrono::steady_clock::now() < deadline) {
-            if (socket_read_ready(fd)) {
+            const auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline - std::chrono::steady_clock::now()).count();
+            const uint32_t slice = rem > 5 ? 5U : (rem > 0 ? static_cast<uint32_t>(rem) : 1U);
+            events.clear();
+            poller->poll(slice, events);
+            if (!events.empty()) {
                 ready.socket_ready = true;
-                return ready;
+                break;
             }
-            if (watch_stdin && stdin_has_data_nonblocking()) {
+            if (stdin_has_data_nonblocking()) {
                 ready.stdin_ready = true;
-                return ready;
+                break;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
+        poller->remove_channel(&sock_ch);
         return ready;
 #else
-        fd_set readfds;
-        FD_ZERO(&readfds);
-        FD_SET(fd, &readfds);
-        int max_fd = fd;
+        yuan::net::Channel stdin_ch(STDIN_FILENO);
         if (watch_stdin) {
-            FD_SET(STDIN_FILENO, &readfds);
-            if (STDIN_FILENO > max_fd) {
-                max_fd = STDIN_FILENO;
+            stdin_ch.enable_read();
+            poller->update_channel(&stdin_ch);
+        }
+        std::vector<yuan::net::PollEvent> events;
+        poller->poll(timeout_ms > 0 ? static_cast<uint32_t>(timeout_ms) : 0U, events);
+        for (const auto &ev : events) {
+            if (ev.fd == fd) {
+                ready.socket_ready = true;
+            } else if (watch_stdin && ev.fd == STDIN_FILENO) {
+                ready.stdin_ready = true;
             }
         }
-
-        timeval tv{};
-        tv.tv_sec = timeout_ms / 1000;
-        tv.tv_usec = (timeout_ms % 1000) * 1000;
-        const int rc = select(max_fd + 1, &readfds, nullptr, nullptr, &tv);
-        if (rc > 0) {
-            ready.socket_ready = FD_ISSET(fd, &readfds);
-            ready.stdin_ready = watch_stdin && FD_ISSET(STDIN_FILENO, &readfds);
+        if (watch_stdin) {
+            poller->remove_channel(&stdin_ch);
         }
+        poller->remove_channel(&sock_ch);
         return ready;
 #endif
     }

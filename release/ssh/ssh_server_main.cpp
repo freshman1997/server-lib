@@ -2,6 +2,7 @@
 #include "server/ssh_server_handler.h"
 
 #include "hostkey/ssh_host_key_provider.h"
+#include "net/runtime/network_runtime.h"
 #include "ssh_server.h"
 
 #include <algorithm>
@@ -10,7 +11,6 @@
 #include <iostream>
 #include <memory>
 #include <system_error>
-#include <thread>
 
 namespace
 {
@@ -87,9 +87,9 @@ namespace
 
 int main(int argc, char **argv)
 {
-#ifndef _WIN32
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
+#ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);
 #endif
 
@@ -141,6 +141,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    yuan::net::NetworkRuntime runtime;
     auto ssh_server = std::make_unique<yuan::net::ssh::SshServer>(make_ssh_config(config));
     auto ssh_handler = std::make_shared<yuan::release_ssh::StaticCredentialSshHandler>(
         config.username,
@@ -149,7 +150,7 @@ int main(int argc, char **argv)
         config.enable_port_forwarding);
 
     ssh_server->set_handler(ssh_handler.get());
-    if (!ssh_server->init(config.port)) {
+    if (!ssh_server->init(config.port, runtime)) {
         std::cerr << "failed to init ssh server\n";
         return 1;
     }
@@ -157,10 +158,13 @@ int main(int argc, char **argv)
     ssh_server->serve();
     print_startup_summary(config, config_path);
 
-    while (g_running) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-
+    const auto shutdown_check = runtime.schedule_periodic_forever(50, 50, [&runtime]() {
+        if (!g_running) {
+            runtime.stop();
+        }
+    });
+    runtime.run();
+    shutdown_check.cancel();
     ssh_server->stop();
     return 0;
 }

@@ -1,5 +1,9 @@
 #include "webrtc.h"
 
+#include "net/channel/channel.h"
+#include "net/poller/poll_scheduler.h"
+#include "net/poller/poller.h"
+#include "net/socket/socket_ops.h"
 #include "nlohmann/json.hpp"
 
 #include <atomic>
@@ -26,7 +30,6 @@ constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
 #else
 #include <arpa/inet.h>
 #include <netdb.h>
-#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 using SocketHandle = int;
@@ -603,28 +606,38 @@ int main(int argc, char **argv)
     std::cout << "strict_v2=" << (config.diagnostics_release_mode_strict_v2 ? "on" : "off")
               << " emit_flat=" << (config.diagnostics_emit_flat_compat_fields ? "on" : "off") << '\n';
 
+    auto poller = yuan::net::Poller::create_default();
+    if (!poller || !poller->init() ||
+        !yuan::net::socket::set_none_block(static_cast<int>(listen_fd), true)) {
+        std::cerr << "failed to initialize poller for release_webrtc_server\n";
+        close_socket(listen_fd);
+#ifdef _WIN32
+        WSACleanup();
+#endif
+        return 1;
+    }
+    yuan::net::Channel listen_ch(static_cast<int>(listen_fd));
+    listen_ch.enable_read();
+    poller->update_channel(&listen_ch);
+
+    yuan::net::PollSchedulerOptions sched_opts;
+    sched_opts.max_idle_timeout_ms = 200;
+    yuan::net::PollScheduler scheduler(sched_opts);
+    std::vector<yuan::net::PollEvent> events;
+
     uint64_t next_health_log = now_ms() + static_cast<uint64_t>(config.health_log_interval_ms > 0 ? config.health_log_interval_ms : 5000);
 
     while (g_running.load()) {
-        fd_set readfds;
-        FD_ZERO(&readfds);
-        FD_SET(listen_fd, &readfds);
-        timeval tv{};
-        tv.tv_sec = 0;
-        tv.tv_usec = 200000;
-
-        const int rv = select(static_cast<int>(listen_fd + 1), &readfds, nullptr, nullptr, &tv);
-        if (rv > 0 && FD_ISSET(listen_fd, &readfds)) {
+        events.clear();
+        scheduler.poll(*poller, events);
+        if (!events.empty()) {
             sockaddr_storage addr{};
-#ifdef _WIN32
-            int addrlen = sizeof(addr);
-#else
-            socklen_t addrlen = sizeof(addr);
-#endif
-            const SocketHandle client_fd = accept(listen_fd, reinterpret_cast<sockaddr *>(&addr), &addrlen);
-            if (client_fd != kInvalidSocket) {
-                serve_client(client_fd, peer);
-                close_socket(client_fd);
+            const int client_fd = yuan::net::socket::accept(static_cast<int>(listen_fd), addr);
+            if (client_fd >= 0) {
+                if (yuan::net::socket::set_none_block(client_fd, false)) {
+                    serve_client(static_cast<SocketHandle>(client_fd), peer);
+                }
+                yuan::net::socket::close_fd(client_fd);
             }
         }
 
@@ -634,6 +647,7 @@ int main(int argc, char **argv)
         }
     }
 
+    poller->remove_channel(&listen_ch);
     close_socket(listen_fd);
 #ifdef _WIN32
     WSACleanup();

@@ -20,6 +20,8 @@ enum class FrameType : uint8_t {
     ping = 8,
     pong = 9,
     error = 10,
+    p2p_signal = 11,
+    datagram = 12,
 };
 
 struct Frame {
@@ -50,6 +52,7 @@ public:
 private:
     std::size_t max_payload_size_;
     std::vector<uint8_t> buffer_;
+    std::size_t read_offset_ = 0;
 };
 
 } // namespace yuan::net::tunnel

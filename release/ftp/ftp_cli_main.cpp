@@ -3,7 +3,6 @@
 #include <iostream>
 #include <sstream>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "client/ftp_client.h"
@@ -308,6 +307,5 @@ int main(int argc, char **argv)
     }
 
     client.quit();
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
     return ok ? 0 : 1;
 }

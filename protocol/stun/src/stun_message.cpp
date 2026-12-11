@@ -48,6 +48,7 @@ std::vector<uint8_t> encode(const Message &message, std::string *out_error) {
 
 bool decode(const std::vector<uint8_t> &bytes, Message &message, std::string *out_error) {
     if (bytes.size() < 20 || (bytes[4] != 0x21 || bytes[5] != 0x12 || bytes[6] != 0xA4 || bytes[7] != 0x42)) { error(out_error, "invalid STUN header"); return false; }
+    if ((bytes[0] & 0xC0u) != 0) { error(out_error, "invalid STUN header leading bits"); return false; }
     const uint16_t length = get16(bytes.data() + 2); if (length % 4 != 0 || bytes.size() != 20u + length) { error(out_error, "invalid STUN length"); return false; }
     const uint16_t type = get16(bytes.data()); if (type != 0x0001 && type != 0x0101 && type != 0x0011 && type != 0x0111) { error(out_error, "unsupported STUN message type"); return false; }
     message.message_class = class_for(type); std::copy(bytes.begin() + 8, bytes.begin() + 20, message.transaction_id.begin()); message.xor_mapped_address.reset(); message.software.clear();

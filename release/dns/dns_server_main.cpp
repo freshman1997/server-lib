@@ -1,10 +1,10 @@
 #include "dns_server.h"
 #include "dns_client.h"
+#include "net/runtime/network_runtime.h"
 
 #include "nlohmann/json.hpp"
 
 #include <atomic>
-#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -207,9 +207,9 @@ bool run_startup_self_check(int port)
 
 int main(int argc, char **argv)
 {
-#ifndef _WIN32
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
+#ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);
 #endif
 
@@ -294,6 +294,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    yuan::net::NetworkRuntime runtime;
     yuan::net::dns::DnsServer server;
     std::size_t loaded = 0;
     for (const auto &record : config.records) {
@@ -311,30 +312,28 @@ int main(int argc, char **argv)
         }
     }
 
+    if (!server.serve(config.port, runtime)) {
+        std::cerr << "failed to bind dns server on port " << config.port << '\n';
+        return 1;
+    }
+
     std::cout << "release_dns_server listening on 0.0.0.0:" << config.port << '\n';
     std::cout << "loaded records: " << loaded << " (configured=" << config.records.size() << ")\n";
 
-    std::thread server_thread([&server, &config]() {
-        if (!server.serve(config.port)) {
-            std::cerr << "failed to bind dns server on port " << config.port << '\n';
-            g_running.store(false);
+    const auto shutdown_check = runtime.schedule_periodic_forever(50, 50, [&runtime]() {
+        if (!g_running.load()) {
+            runtime.stop();
         }
     });
-
-    std::this_thread::sleep_for(std::chrono::milliseconds(120));
-    if (!run_startup_self_check(config.port)) {
+    std::thread server_thread([&runtime]() { runtime.run(); });
+    const bool healthy = run_startup_self_check(config.port);
+    if (!healthy && g_running.load()) {
         std::cerr << "startup self-check failed on 127.0.0.1:" << config.port << '\n';
         g_running.store(false);
     }
 
-    while (g_running.load()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-
+    server_thread.join();
+    shutdown_check.cancel();
     server.stop();
-    if (server_thread.joinable()) {
-        server_thread.join();
-    }
-
-    return 0;
+    return healthy ? 0 : 1;
 }

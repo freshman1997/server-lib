@@ -1,14 +1,14 @@
 #include "mqtt_server_app.h"
 
 #include <algorithm>
-#include <chrono>
+#include <atomic>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <string>
-#include <thread>
 
 #include "nlohmann/json.hpp"
 
@@ -16,14 +16,16 @@
 #include "mqtt_business_handler.h"
 #include "mqtt_business_options.h"
 #include "mqtt/mqtt_service.h"
+#include "event/event_loop.h"
+#include "net/runtime/network_runtime.h"
 
 namespace
 {
-    volatile std::sig_atomic_t g_running = 1;
+    std::atomic_flag g_stop_requested = ATOMIC_FLAG_INIT;
 
     void signal_handler(int)
     {
-        g_running = 0;
+        g_stop_requested.test_and_set(std::memory_order_relaxed);
     }
 
     struct ServerConfig
@@ -200,9 +202,9 @@ namespace yuan::release::mqtt
 {
     int ReleaseMqttServerApp::start(int argc, char **argv)
     {
+    std::signal(SIGINT, signal_handler);
+    std::signal(SIGTERM, signal_handler);
 #ifndef _WIN32
-        std::signal(SIGINT, signal_handler);
-        std::signal(SIGTERM, signal_handler);
         std::signal(SIGPIPE, SIG_IGN);
 #endif
 
@@ -362,15 +364,23 @@ namespace yuan::release::mqtt
         std::cout << "retained file: " << config.retained_store_file << '\n';
         std::cout << "session file: " << config.session_store_file << '\n';
 
+        auto *runtime = service.server().runtime();
+        std::promise<void> stop_requested;
+        auto stop = stop_requested.get_future();
+        const auto shutdown_check = runtime->schedule_periodic_forever(50, 50, [&stop_requested, notified = false]() mutable {
+            if (!notified && g_stop_requested.test(std::memory_order_relaxed)) {
+                notified = true;
+                stop_requested.set_value();
+            }
+        });
         service.start();
-
-        while (g_running) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
-
-        (void)service.save_policy_store(config.policy_store_file);
-        (void)service.save_session_store(config.session_store_file);
-        (void)service.save_retained_store(config.retained_store_file);
+        stop.wait();
+        runtime->event_loop()->run_in_loop_sync([&]() {
+            shutdown_check.cancel();
+            (void)service.save_policy_store(config.policy_store_file);
+            (void)service.save_session_store(config.session_store_file);
+            (void)service.save_retained_store(config.retained_store_file);
+        });
 
         service.stop();
         return 0;

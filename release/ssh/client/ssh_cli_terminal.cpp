@@ -1,6 +1,10 @@
 #include "ssh_cli_terminal.h"
 
 #include "buffer/byte_buffer.h"
+#ifndef _WIN32
+#include "net/channel/channel.h"
+#include "net/poller/poll_poller.h"
+#endif
 #include "platform/native_platform.h"
 
 #include <array>
@@ -13,7 +17,6 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/ioctl.h>
-#include <sys/select.h>
 #include <termios.h>
 #include <unistd.h>
 #endif
@@ -217,16 +220,16 @@ namespace yuan::release_ssh::client
         }
         return available > 0;
 #else
-        fd_set readfds;
-        FD_ZERO(&readfds);
-        FD_SET(STDIN_FILENO, &readfds);
-
-        timeval tv{};
-        tv.tv_sec = 0;
-        tv.tv_usec = 0;
-
-        const int rc = select(STDIN_FILENO + 1, &readfds, nullptr, nullptr, &tv);
-        return rc > 0 && FD_ISSET(STDIN_FILENO, &readfds);
+        yuan::net::Channel channel(STDIN_FILENO);
+        channel.enable_read();
+        yuan::net::PollPoller poller;
+        if (!poller.init()) {
+            return false;
+        }
+        poller.update_channel(&channel);
+        std::vector<yuan::net::PollEvent> events;
+        poller.poll(0, events);
+        return !events.empty();
 #endif
     }
 

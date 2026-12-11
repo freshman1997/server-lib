@@ -33,20 +33,16 @@ namespace yuan::mysql::proxy
                     return false;
             }
         }
-    }
+    } // namespace
 
     struct DbWorker::State
     {
-        explicit State(DbWorkerOptions worker_options)
-            : options(std::move(worker_options))
+        explicit State(DbWorkerOptions worker_options) : options(std::move(worker_options))
         {
             reconnect_backoff = options.reconnect_initial_backoff;
         }
 
-        ~State()
-        {
-            stop();
-        }
+        ~State() { stop(); }
 
         void start()
         {
@@ -78,8 +74,7 @@ namespace yuan::mysql::proxy
             running = false;
         }
 
-        template <typename T, typename Fn>
-        std::future<T> submit(std::string sql, bool track_query, Fn &&fn)
+        template <typename T, typename Fn> std::future<T> submit(std::string sql, bool track_query, Fn &&fn)
         {
             auto promise = std::make_shared<std::promise<T>>();
             auto future = promise->get_future();
@@ -97,9 +92,10 @@ namespace yuan::mysql::proxy
                     return future;
                 }
 
-                jobs.emplace([this, promise, sql = std::move(sql), track_query, deadline, fn = std::forward<Fn>(fn)]() mutable {
-                    execute_job<T>(std::move(sql), track_query, deadline, *promise, fn);
-                });
+                jobs.emplace(
+                    [this, promise, sql = std::move(sql), track_query, deadline, fn = std::forward<Fn>(fn)]() mutable {
+                        execute_job<T>(std::move(sql), track_query, deadline, *promise, fn);
+                    });
 
                 stats_data.max_pending_jobs = std::max(stats_data.max_pending_jobs, jobs.size());
             }
@@ -126,7 +122,8 @@ namespace yuan::mysql::proxy
                 {
                     std::unique_lock lock(mutex);
                     if (jobs.empty()) {
-                        const auto idle_wait = options.idle_ping_interval.count() > 0 ? options.idle_ping_interval : std::chrono::milliseconds(1000);
+                        const auto idle_wait = options.idle_ping_interval.count() > 0 ? options.idle_ping_interval
+                                                                                      : std::chrono::milliseconds(1000);
                         condition.wait_for(lock, idle_wait, [this] { return stopping || !jobs.empty(); });
                         if (jobs.empty() && !stopping) {
                             lock.unlock();
@@ -152,7 +149,8 @@ namespace yuan::mysql::proxy
         }
 
         template <typename T, typename Fn>
-        void execute_job(std::string sql, bool track_query, std::chrono::steady_clock::time_point deadline, std::promise<T> &promise, Fn &fn)
+        void execute_job(std::string sql, bool track_query, std::chrono::steady_clock::time_point deadline,
+                         std::promise<T> &promise, Fn &fn)
         {
             const auto start_time = std::chrono::steady_clock::now();
             bool success = false;
@@ -211,7 +209,7 @@ namespace yuan::mysql::proxy
                 std::chrono::steady_clock::now() - last_activity < options.idle_ping_interval) {
                 return;
             }
-            
+
             try {
                 if (!connection) {
                     connection.emplace(options.connection);
@@ -261,8 +259,12 @@ namespace yuan::mysql::proxy
 
         void schedule_reconnect()
         {
-            const auto configured_initial = options.reconnect_initial_backoff.count() > 0 ? options.reconnect_initial_backoff : std::chrono::milliseconds(1);
-            const auto configured_max = options.reconnect_max_backoff.count() > 0 ? std::max(configured_initial, options.reconnect_max_backoff) : configured_initial;
+            const auto configured_initial = options.reconnect_initial_backoff.count() > 0
+                                                ? options.reconnect_initial_backoff
+                                                : std::chrono::milliseconds(1);
+            const auto configured_max = options.reconnect_max_backoff.count() > 0
+                                            ? std::max(configured_initial, options.reconnect_max_backoff)
+                                            : configured_initial;
             const auto delay = reconnect_backoff.count() > 0 ? reconnect_backoff : configured_initial;
             next_reconnect = std::chrono::steady_clock::now() + delay;
             if (reconnect_backoff.count() == 0) {
@@ -272,8 +274,7 @@ namespace yuan::mysql::proxy
             }
         }
 
-        template <typename Fn>
-        void stats_increment(Fn &&fn)
+        template <typename Fn> void stats_increment(Fn &&fn)
         {
             std::lock_guard lock(mutex);
             fn(stats_data);
@@ -313,7 +314,8 @@ namespace yuan::mysql::proxy
             }
 
             if (callback) {
-                callback(DbQueryEvent{options.name, std::move(sql), elapsed, success, slow, success ? std::string{} : error});
+                callback(DbQueryEvent{options.name, std::move(sql), elapsed, success, slow,
+                                      success ? std::string{} : error});
             }
         }
 
@@ -408,15 +410,14 @@ namespace yuan::mysql::proxy
 
     std::future<void> DbWorker::close()
     {
-        return state_->submit<void>({}, false, [](Connection &connection) {
-            connection.close();
-        });
+        return state_->submit<void>({}, false, [](Connection &connection) { connection.close(); });
     }
 
     std::future<ExecuteResult> DbWorker::execute(std::string sql, std::vector<Value> params)
     {
         std::string query_sql = sql;
-        return state_->submit<ExecuteResult>(std::move(query_sql), true,
+        return state_->submit<ExecuteResult>(
+            std::move(query_sql), true,
             [sql = std::move(sql), params = std::move(params)](Connection &connection) mutable {
                 if (params.empty()) {
                     connection.execute(sql);
@@ -439,7 +440,8 @@ namespace yuan::mysql::proxy
     std::future<Result> DbWorker::query(std::string sql, std::vector<Value> params)
     {
         std::string query_sql = sql;
-        return state_->submit<Result>(std::move(query_sql), true,
+        return state_->submit<Result>(
+            std::move(query_sql), true,
             [sql = std::move(sql), params = std::move(params)](Connection &connection) mutable {
                 return params.empty() ? connection.query(sql) : connection.query(sql, params);
             });
@@ -447,20 +449,21 @@ namespace yuan::mysql::proxy
 
     std::future<void> DbWorker::transaction(std::function<void(Connection &)> operation)
     {
-        return state_->submit<void>("transaction", true, [operation = std::move(operation)](Connection &connection) mutable {
-            connection.begin_transaction();
-            try {
-                operation(connection);
-                connection.commit();
-            } catch (...) {
-                try {
-                    connection.rollback();
-                } catch (...) {
-                    connection.close();
-                }
-                throw;
-            }
-        });
+        return state_->submit<void>("transaction", true,
+                                    [operation = std::move(operation)](Connection &connection) mutable {
+                                        connection.begin_transaction();
+                                        try {
+                                            operation(connection);
+                                            connection.commit();
+                                        } catch (...) {
+                                            try {
+                                                connection.rollback();
+                                            } catch (...) {
+                                                connection.close();
+                                            }
+                                            throw;
+                                        }
+                                    });
     }
 
     DbWorkerStats DbWorker::stats() const
@@ -520,7 +523,8 @@ namespace yuan::mysql::proxy
         return workers_.at(route(shard_key).worker_index);
     }
 
-    std::future<ExecuteResult> DbShardRouter::execute(std::uint64_t shard_key, std::string sql, std::vector<Value> params)
+    std::future<ExecuteResult> DbShardRouter::execute(std::uint64_t shard_key, std::string sql,
+                                                      std::vector<Value> params)
     {
         return worker(shard_key).execute(std::move(sql), std::move(params));
     }
@@ -591,13 +595,13 @@ namespace yuan::mysql::proxy
 
     std::future<ExecuteResult> RecordRepository::insert(std::uint64_t shard_key, const orm::Record &record) const
     {
-        orm::SqlCommand command = command_for_shard(shard_key, record, [&](const orm::RecordSqlGenerator &generator) {
-            return generator.insert(record);
-        });
+        orm::SqlCommand command = command_for_shard(
+            shard_key, record, [&](const orm::RecordSqlGenerator &generator) { return generator.insert(record); });
         return router_->execute(shard_key, std::move(command.sql), std::move(command.params));
     }
 
-    std::future<ExecuteResult> RecordRepository::update_by_primary_key(std::uint64_t shard_key, const orm::Record &record) const
+    std::future<ExecuteResult> RecordRepository::update_by_primary_key(std::uint64_t shard_key,
+                                                                       const orm::Record &record) const
     {
         orm::SqlCommand command = command_for_shard(shard_key, record, [&](const orm::RecordSqlGenerator &generator) {
             return generator.update_by_primary_key(record);
@@ -605,7 +609,8 @@ namespace yuan::mysql::proxy
         return router_->execute(shard_key, std::move(command.sql), std::move(command.params));
     }
 
-    std::future<ExecuteResult> RecordRepository::delete_by_primary_key(std::uint64_t shard_key, const orm::Record &record) const
+    std::future<ExecuteResult> RecordRepository::delete_by_primary_key(std::uint64_t shard_key,
+                                                                       const orm::Record &record) const
     {
         orm::SqlCommand command = command_for_shard(shard_key, record, [&](const orm::RecordSqlGenerator &generator) {
             return generator.delete_by_primary_key(record);
@@ -613,8 +618,7 @@ namespace yuan::mysql::proxy
         return router_->execute(shard_key, std::move(command.sql), std::move(command.params));
     }
 
-    std::future<Result> RecordRepository::select_by_primary_key(std::uint64_t shard_key,
-                                                                const orm::Record &record,
+    std::future<Result> RecordRepository::select_by_primary_key(std::uint64_t shard_key, const orm::Record &record,
                                                                 std::vector<std::string> columns,
                                                                 std::optional<std::uint64_t> limit) const
     {
@@ -624,7 +628,8 @@ namespace yuan::mysql::proxy
         return router_->query(shard_key, std::move(command.sql), std::move(command.params));
     }
 
-    std::future<Result> RecordRepository::select_count_by_primary_key(std::uint64_t shard_key, const orm::Record &record) const
+    std::future<Result> RecordRepository::select_count_by_primary_key(std::uint64_t shard_key,
+                                                                      const orm::Record &record) const
     {
         orm::SqlCommand command = command_for_shard(shard_key, record, [&](const orm::RecordSqlGenerator &generator) {
             return generator.select_count_by_primary_key(record);
@@ -634,9 +639,8 @@ namespace yuan::mysql::proxy
 
     std::future<ExecuteResult> RecordRepository::upsert(std::uint64_t shard_key, const orm::Record &record) const
     {
-        orm::SqlCommand command = command_for_shard(shard_key, record, [&](const orm::RecordSqlGenerator &generator) {
-            return generator.upsert(record);
-        });
+        orm::SqlCommand command = command_for_shard(
+            shard_key, record, [&](const orm::RecordSqlGenerator &generator) { return generator.upsert(record); });
         return router_->execute(shard_key, std::move(command.sql), std::move(command.params));
     }
 
@@ -653,10 +657,7 @@ namespace yuan::mysql::proxy
             {
             }
 
-            orm::TableSchema table_schema(const orm::Record &) const override
-            {
-                return schema_;
-            }
+            orm::TableSchema table_schema(const orm::Record &) const override { return schema_; }
 
             std::vector<orm::FieldValue> values(const orm::Record &record) const override
             {
@@ -677,4 +678,4 @@ namespace yuan::mysql::proxy
         const orm::RecordSqlGenerator generator(mapped_schema);
         return build(generator);
     }
-}
+} // namespace yuan::mysql::proxy

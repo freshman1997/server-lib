@@ -1,7 +1,12 @@
 #include "socks5.h"
 #include "base/utils/base64.h"
 #include "logger.h"
+#include "net/channel/channel.h"
+#include "net/poller/poll_scheduler.h"
+#include "net/poller/poller.h"
+#include "net/runtime/network_runtime.h"
 #include "net/socket/socket.h"
+#include "net/socket/socket_ops.h"
 #include "platform/native_platform.h"
 
 #include <atomic>
@@ -12,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -179,30 +185,22 @@ namespace
 
     bool wait_for_connect_ready(socket_t sock, int timeout_ms)
     {
-        fd_set writefds;
-        FD_ZERO(&writefds);
-        FD_SET(sock, &writefds);
-
-        timeval tv{};
-        tv.tv_sec = timeout_ms / 1000;
-        tv.tv_usec = (timeout_ms % 1000) * 1000;
-        const int ready = ::select(static_cast<int>(sock + 1), nullptr, &writefds, nullptr, &tv);
-        if (ready <= 0) {
+        auto poller = yuan::net::Poller::create_default();
+        if (!poller || !poller->init()) {
+            return false;
+        }
+        yuan::net::Channel channel(static_cast<int>(sock));
+        channel.enable_write();
+        poller->update_channel(&channel);
+        std::vector<yuan::net::PollEvent> events;
+        const uint32_t wait_ms = timeout_ms > 0 ? static_cast<uint32_t>(timeout_ms) : 0U;
+        poller->poll(wait_ms, events);
+        poller->remove_channel(&channel);
+        if (events.empty()) {
             return false;
         }
 
-        int err = 0;
-        socklen_t err_len = static_cast<socklen_t>(sizeof(err));
-        if (::getsockopt(sock, SOL_SOCKET, SO_ERROR,
-#ifdef _WIN32
-                         reinterpret_cast<char *>(&err),
-#else
-                         &err,
-#endif
-                         &err_len) != 0) {
-            return false;
-        }
-        return err == 0;
+        return yuan::net::socket::get_socket_error(static_cast<int>(sock)) == 0;
     }
 
     SocketHandle connect_stream_socket(const std::string &host, uint16_t port, int connect_timeout_ms, int idle_timeout_ms)
@@ -211,14 +209,15 @@ namespace
         if (!sock->valid()) {
             return nullptr;
         }
-        sock->set_none_block(true);
-        if (!sock->connect()) {
+        if (!yuan::net::socket::set_none_block(sock->get_fd(), true) || !sock->connect()) {
             return nullptr;
         }
         if (!wait_for_connect_ready(static_cast<socket_t>(sock->get_fd()), connect_timeout_ms)) {
             return nullptr;
         }
-        sock->set_none_block(false);
+        if (!yuan::net::socket::set_none_block(sock->get_fd(), false)) {
+            return nullptr;
+        }
         sock->set_keep_alive(true);
         sock->set_no_delay(true);
         configure_connected_stream_socket(static_cast<socket_t>(sock->get_fd()), idle_timeout_ms);
@@ -233,8 +232,8 @@ namespace
         }
 
         (void)sock->set_reuse(true);
-        sock->set_none_block(non_blocking);
-        if (!sock->bind() || !sock->listen()) {
+        if (!yuan::net::socket::set_none_block(sock->get_fd(), non_blocking) ||
+            !sock->bind() || !sock->listen()) {
             return nullptr;
         }
         return sock;
@@ -479,43 +478,68 @@ namespace
         std::size_t left_to_right = 0;
         std::size_t right_to_left = 0;
 
-        while (true) {
-            fd_set readfds;
-            FD_ZERO(&readfds);
-            FD_SET(left, &readfds);
-            FD_SET(right, &readfds);
+        auto poller = yuan::net::Poller::create_default();
+        if (!poller || !poller->init()) {
+            shutdown_socket(left);
+            shutdown_socket(right);
+            return false;
+        }
 
-            const socket_t maxfd = left > right ? left : right;
-            timeval tv{};
-            tv.tv_sec = idle_timeout_ms / 1000;
-            tv.tv_usec = (idle_timeout_ms % 1000) * 1000;
-            const int ready = ::select(static_cast<int>(maxfd + 1), &readfds, nullptr, nullptr, &tv);
-            if (ready <= 0) {
-                if (ready == 0) {
+        const int left_fd = static_cast<int>(left);
+        const int right_fd = static_cast<int>(right);
+        yuan::net::Channel left_ch(left_fd);
+        yuan::net::Channel right_ch(right_fd);
+        left_ch.enable_read();
+        right_ch.enable_read();
+        poller->update_channel(&left_ch);
+        poller->update_channel(&right_ch);
+
+        yuan::net::PollSchedulerOptions sched_opts;
+        sched_opts.max_idle_timeout_ms = 200;
+        yuan::net::PollScheduler scheduler(sched_opts);
+        auto last_active = std::chrono::steady_clock::now();
+        const auto idle_limit = std::chrono::milliseconds(idle_timeout_ms > 0 ? idle_timeout_ms : 300000);
+
+        std::vector<yuan::net::PollEvent> events;
+        while (!g_stop.load(std::memory_order_relaxed)) {
+            events.clear();
+            scheduler.poll(*poller, events);
+            if (events.empty()) {
+                if (std::chrono::steady_clock::now() - last_active >= idle_limit) {
                     LOG_WARN("[http-proxy] {} idle timeout reached", tag);
+                    break;
                 }
+                continue;
+            }
+
+            last_active = std::chrono::steady_clock::now();
+            bool closed = false;
+            for (const auto &ev : events) {
+                if (ev.fd == left_fd) {
+                    const int received = yuan::net::socket::recv_some(left_fd, buffer.data(), buffer.size());
+                    if (received <= 0 || !write_all(right, buffer.data(), static_cast<std::size_t>(received))) {
+                        LOG_INFO("[http-proxy] {} relay left->right closed, transferred={} bytes", tag, left_to_right);
+                        closed = true;
+                        break;
+                    }
+                    left_to_right += static_cast<std::size_t>(received);
+                } else if (ev.fd == right_fd) {
+                    const int received = yuan::net::socket::recv_some(right_fd, buffer.data(), buffer.size());
+                    if (received <= 0 || !write_all(left, buffer.data(), static_cast<std::size_t>(received))) {
+                        LOG_INFO("[http-proxy] {} relay right->left closed, transferred={} bytes", tag, right_to_left);
+                        closed = true;
+                        break;
+                    }
+                    right_to_left += static_cast<std::size_t>(received);
+                }
+            }
+            if (closed) {
                 break;
-            }
-
-            if (FD_ISSET(left, &readfds)) {
-                const int received = ::recv(left, reinterpret_cast<char *>(buffer.data()), static_cast<int>(buffer.size()), 0);
-                if (received <= 0 || !write_all(right, buffer.data(), static_cast<std::size_t>(received))) {
-                    LOG_INFO("[http-proxy] {} relay left->right closed, transferred={} bytes", tag, left_to_right);
-                    break;
-                }
-                left_to_right += static_cast<std::size_t>(received);
-            }
-
-            if (FD_ISSET(right, &readfds)) {
-                const int received = ::recv(right, reinterpret_cast<char *>(buffer.data()), static_cast<int>(buffer.size()), 0);
-                if (received <= 0 || !write_all(left, buffer.data(), static_cast<std::size_t>(received))) {
-                    LOG_INFO("[http-proxy] {} relay right->left closed, transferred={} bytes", tag, right_to_left);
-                    break;
-                }
-                right_to_left += static_cast<std::size_t>(received);
             }
         }
 
+        poller->remove_channel(&left_ch);
+        poller->remove_channel(&right_ch);
         shutdown_socket(left);
         shutdown_socket(right);
         LOG_INFO("[http-proxy] {} tunnel shutdown, left->right={} bytes, right->left={} bytes",
@@ -667,6 +691,14 @@ namespace
         std::signal(SIGINT, on_signal);
         std::signal(SIGTERM, on_signal);
 
+        std::promise<void> stop_requested;
+        auto stop = stop_requested.get_future();
+        const auto shutdown_check = server.runtime()->schedule_periodic_forever(50, 50, [&stop_requested, notified = false]() mutable {
+            if (!notified && g_stop.load(std::memory_order_relaxed)) {
+                notified = true;
+                stop_requested.set_value();
+            }
+        });
         std::thread server_thread([&server]() {
             server.serve();
         });
@@ -675,12 +707,10 @@ namespace
         LOG_INFO("SOCKS5 features: CONNECT=on, UDP_ASSOCIATE=on, AUTH=off");
         LOG_INFO("press Ctrl+C to stop");
 
-        while (!g_stop.load(std::memory_order_relaxed)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        }
-
+        stop.wait();
         server.stop();
         server_thread.join();
+        shutdown_check.cancel();
         LOG_INFO("SOCKS5 server stopped");
         return true;
     }
@@ -704,45 +734,62 @@ namespace
                  settings.connect_timeout_ms, settings.require_basic_auth ? "on" : "off");
         LOG_INFO("press Ctrl+C to stop");
 
+        auto poller = yuan::net::Poller::create_default();
+        if (!poller || !poller->init()) {
+            LOG_ERROR("failed to init poller for http proxy");
+            return false;
+        }
+        yuan::net::Channel listen_ch(listen_socket->get_fd());
+        listen_ch.enable_read();
+        poller->update_channel(&listen_ch);
+
+        yuan::net::PollSchedulerOptions sched_opts;
+        sched_opts.max_idle_timeout_ms = 200;
+        yuan::net::PollScheduler scheduler(sched_opts);
+        std::vector<yuan::net::PollEvent> events;
+
         while (!g_stop.load(std::memory_order_relaxed)) {
-            sockaddr_storage peer{};
-            const socket_t client = static_cast<socket_t>(listen_socket->accept(peer));
+            events.clear();
+            scheduler.poll(*poller, events);
+            if (events.empty()) {
+                continue;
+            }
+
+            while (!g_stop.load(std::memory_order_relaxed)) {
+                sockaddr_storage peer{};
+                const socket_t client = static_cast<socket_t>(listen_socket->accept(peer));
+                if (client == invalid_socket) {
+                    const int err = yuan::platform::GetLastNativeError();
+                    if (!yuan::platform::IsNativeRetryableError(err)) {
 #ifdef _WIN32
-            if (client == invalid_socket) {
-                const int err = yuan::platform::GetLastNativeError();
-                if (yuan::platform::IsNativeRetryableError(err)) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                    continue;
-                }
-                LOG_WARN("[http-proxy] accept failed: WSA error {}", err);
-                continue;
-            }
+                        LOG_WARN("[http-proxy] accept failed: WSA error {}", err);
 #else
-            if (client == invalid_socket) {
-                const int err = yuan::platform::GetLastNativeError();
-                if (yuan::platform::IsNativeRetryableError(err)) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                        LOG_WARN("[http-proxy] accept failed: {}", socket_error_message());
+#endif
+                    }
+                    break;
+                }
+
+                if (!yuan::net::socket::set_none_block(static_cast<int>(client), false)) {
+                    close_socket(client);
                     continue;
                 }
-                LOG_WARN("[http-proxy] accept failed: {}", socket_error_message());
-                continue;
-            }
-#endif
+                const std::string peer_text = sockaddr_to_string(peer);
+                if (g_active_http_sessions.load(std::memory_order_relaxed) >= settings.max_active_sessions) {
+                    LOG_WARN("[http-proxy] reject {} due to active session limit", peer_text);
+                    (void)write_http_text(client, 503, "Service Unavailable", "proxy busy");
+                    close_socket(client);
+                    continue;
+                }
+                LOG_INFO("[http-proxy] accepted client {}", peer_text);
 
-            const std::string peer_text = sockaddr_to_string(peer);
-            if (g_active_http_sessions.load(std::memory_order_relaxed) >= settings.max_active_sessions) {
-                LOG_WARN("[http-proxy] reject {} due to active session limit", peer_text);
-                (void)write_http_text(client, 503, "Service Unavailable", "proxy busy");
-                close_socket(client);
-                continue;
+                std::thread([client, peer]() {
+                    handle_http_proxy_client(client, peer);
+                }).detach();
             }
-            LOG_INFO("[http-proxy] accepted client {}", peer_text);
-
-            std::thread([client, peer]() {
-                handle_http_proxy_client(client, peer);
-            }).detach();
         }
 
+        poller->remove_channel(&listen_ch);
         LOG_INFO("[http-proxy] listener stopped");
         return true;
     }
@@ -755,29 +802,36 @@ namespace
             return false;
         }
 
-        const socket_t sock = static_cast<socket_t>(socket->get_fd());
+        const int fd = socket->get_fd();
+        auto poller = yuan::net::Poller::create_default();
+        if (!poller || !poller->init() || !yuan::net::socket::set_none_block(fd, true)) {
+            LOG_ERROR("failed to initialize UDP echo polling");
+            return false;
+        }
+        yuan::net::Channel channel(fd);
+        channel.enable_read();
+        poller->update_channel(&channel);
+        yuan::net::PollScheduler scheduler;
+        std::vector<yuan::net::PollEvent> events;
+        std::signal(SIGINT, on_signal);
+        std::signal(SIGTERM, on_signal);
         LOG_INFO("UDP echo server listening on 127.0.0.1:{}", port);
-        set_recv_timeout(sock, 1000);
 
         std::vector<uint8_t> buffer(4096);
-        sockaddr_storage peer{};
         while (!g_stop.load(std::memory_order_relaxed)) {
-            socklen_t peer_len = static_cast<socklen_t>(sizeof(peer));
-            const int received = ::recvfrom(sock, reinterpret_cast<char *>(buffer.data()), static_cast<int>(buffer.size()), 0,
-                                            reinterpret_cast<sockaddr *>(&peer), &peer_len);
-            if (received <= 0) {
+            events.clear();
+            scheduler.poll(*poller, events);
+            if (events.empty()) {
                 continue;
             }
-
-#ifdef _WIN32
-            (void)::sendto(sock, reinterpret_cast<const char *>(buffer.data()), received, 0,
-                           reinterpret_cast<sockaddr *>(&peer), peer_len);
-#else
-            (void)::sendto(sock, buffer.data(), received, 0,
-                           reinterpret_cast<sockaddr *>(&peer), peer_len);
-#endif
+            yuan::net::InetAddress peer;
+            const int received = yuan::net::socket::recv_from(fd, buffer.data(), buffer.size(), &peer);
+            if (received > 0) {
+                (void)yuan::net::socket::send_to(fd, peer, buffer.data(), static_cast<std::size_t>(received));
+            }
         }
 
+        poller->remove_channel(&channel);
         return true;
     }
 

@@ -1,12 +1,29 @@
 ---
+Language: Cpp
 BasedOnStyle: LLVM
-UseTab: Never
 IndentWidth: 4
 TabWidth: 4
-BreakBeforeBraces: Linux
-AllowShortIfStatementsOnASingleLine: true
-IndentCaseLabels: false
-ColumnLimit: 0
-AccessModifierOffset: -4
+UseTab: Never
+ColumnLimit: 120
 NamespaceIndentation: All
-FixNamespaceComments: false 
+AccessModifierOffset: -4
+PointerAlignment: Right
+ReferenceAlignment: Pointer
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterClass: true
+  AfterControlStatement: Never
+  AfterEnum: false
+  AfterFunction: true
+  AfterNamespace: true
+  AfterStruct: true
+  AfterUnion: false
+  BeforeCatch: false
+  BeforeElse: false
+  IndentBraces: false
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortBlocksOnASingleLine: Never
+SortIncludes: Never
+IndentCaseLabels: true
+...

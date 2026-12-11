@@ -23,10 +23,7 @@ namespace yuan::mysql
         {
         }
 
-        ~AsyncConnectionState()
-        {
-            stop();
-        }
+        ~AsyncConnectionState() { stop(); }
 
         AsyncConnectionState(const AsyncConnectionState &) = delete;
         AsyncConnectionState &operator=(const AsyncConnectionState &) = delete;
@@ -92,8 +89,7 @@ namespace yuan::mysql
 
     namespace
     {
-        template <typename T>
-        class WorkerAwaiter
+        template <typename T> class WorkerAwaiter
         {
         public:
             using Operation = std::function<T(Connection &)>;
@@ -103,10 +99,7 @@ namespace yuan::mysql
             {
             }
 
-            bool await_ready() const noexcept
-            {
-                return false;
-            }
+            bool await_ready() const noexcept { return false; }
 
             bool await_suspend(std::coroutine_handle<> continuation)
             {
@@ -171,8 +164,7 @@ namespace yuan::mysql
             std::shared_ptr<OperationState> operation_;
         };
 
-        template <>
-        class WorkerAwaiter<void>
+        template <> class WorkerAwaiter<void>
         {
         public:
             using Operation = std::function<void(Connection &)>;
@@ -182,10 +174,7 @@ namespace yuan::mysql
             {
             }
 
-            bool await_ready() const noexcept
-            {
-                return false;
-            }
+            bool await_ready() const noexcept { return false; }
 
             bool await_suspend(std::coroutine_handle<> continuation)
             {
@@ -241,7 +230,7 @@ namespace yuan::mysql
 
             std::shared_ptr<OperationState> operation_;
         };
-    }
+    } // namespace
 
     AsyncConnection::AsyncConnection(coroutine::RuntimeView runtime, ConnectionOptions options)
         : state_(std::make_shared<AsyncConnectionState>(runtime, std::move(options)))
@@ -271,9 +260,7 @@ namespace yuan::mysql
     coroutine::Task<void> AsyncConnection::connect_async()
     {
         auto state = state_;
-        co_await WorkerAwaiter<void>(state, [state](Connection &connection) {
-            connection.connect(state->options);
-        });
+        co_await WorkerAwaiter<void>(state, [state](Connection &connection) { connection.connect(state->options); });
         connected_ = true;
     }
 
@@ -283,45 +270,39 @@ namespace yuan::mysql
             co_return;
         }
         auto state = state_;
-        co_await WorkerAwaiter<void>(state, [](Connection &connection) {
-            connection.close();
-        });
+        co_await WorkerAwaiter<void>(state, [](Connection &connection) { connection.close(); });
         connected_ = false;
     }
 
     coroutine::Task<void> AsyncConnection::execute_async(std::string sql)
     {
-        co_await WorkerAwaiter<void>(state_, [sql = std::move(sql)](Connection &connection) {
-            connection.execute(sql);
-        });
+        co_await WorkerAwaiter<void>(state_,
+                                     [sql = std::move(sql)](Connection &connection) { connection.execute(sql); });
     }
 
     coroutine::Task<void> AsyncConnection::execute_async(std::string sql, std::vector<Value> params)
     {
-        co_await WorkerAwaiter<void>(state_, [sql = std::move(sql), params = std::move(params)](Connection &connection) {
-            connection.execute(sql, params);
-        });
+        co_await WorkerAwaiter<void>(state_, [sql = std::move(sql), params = std::move(params)](
+                                                 Connection &connection) { connection.execute(sql, params); });
     }
 
     coroutine::Task<Result> AsyncConnection::query_async(std::string sql)
     {
-        co_return co_await WorkerAwaiter<Result>(state_, [sql = std::move(sql)](Connection &connection) {
-            return connection.query(sql);
-        });
+        co_return co_await WorkerAwaiter<Result>(
+            state_, [sql = std::move(sql)](Connection &connection) { return connection.query(sql); });
     }
 
     coroutine::Task<Result> AsyncConnection::query_async(std::string sql, std::vector<Value> params)
     {
-        co_return co_await WorkerAwaiter<Result>(state_, [sql = std::move(sql), params = std::move(params)](Connection &connection) {
-            return connection.query(sql, params);
-        });
+        co_return co_await WorkerAwaiter<Result>(
+            state_, [sql = std::move(sql), params = std::move(params)](Connection &connection) {
+                return connection.query(sql, params);
+            });
     }
 
     coroutine::Task<void> AsyncConnection::begin_transaction_async()
     {
-        co_await WorkerAwaiter<void>(state_, [](Connection &connection) {
-            connection.begin_transaction();
-        });
+        co_await WorkerAwaiter<void>(state_, [](Connection &connection) { connection.begin_transaction(); });
     }
 
     coroutine::Task<AsyncTransaction> AsyncConnection::transaction_async()
@@ -332,16 +313,12 @@ namespace yuan::mysql
 
     coroutine::Task<void> AsyncConnection::commit_async()
     {
-        co_await WorkerAwaiter<void>(state_, [](Connection &connection) {
-            connection.commit();
-        });
+        co_await WorkerAwaiter<void>(state_, [](Connection &connection) { connection.commit(); });
     }
 
     coroutine::Task<void> AsyncConnection::rollback_async()
     {
-        co_await WorkerAwaiter<void>(state_, [](Connection &connection) {
-            connection.rollback();
-        });
+        co_await WorkerAwaiter<void>(state_, [](Connection &connection) { connection.rollback(); });
     }
 
     bool AsyncConnection::is_connected() const noexcept
@@ -385,45 +362,39 @@ namespace yuan::mysql
 
     coroutine::Task<void> AsyncTransaction::execute_async(std::string sql)
     {
-        co_await WorkerAwaiter<void>(state_, [sql = std::move(sql)](Connection &connection) {
-            connection.execute(sql);
-        });
+        co_await WorkerAwaiter<void>(state_,
+                                     [sql = std::move(sql)](Connection &connection) { connection.execute(sql); });
     }
 
     coroutine::Task<void> AsyncTransaction::execute_async(std::string sql, std::vector<Value> params)
     {
-        co_await WorkerAwaiter<void>(state_, [sql = std::move(sql), params = std::move(params)](Connection &connection) {
-            connection.execute(sql, params);
-        });
+        co_await WorkerAwaiter<void>(state_, [sql = std::move(sql), params = std::move(params)](
+                                                 Connection &connection) { connection.execute(sql, params); });
     }
 
     coroutine::Task<Result> AsyncTransaction::query_async(std::string sql)
     {
-        co_return co_await WorkerAwaiter<Result>(state_, [sql = std::move(sql)](Connection &connection) {
-            return connection.query(sql);
-        });
+        co_return co_await WorkerAwaiter<Result>(
+            state_, [sql = std::move(sql)](Connection &connection) { return connection.query(sql); });
     }
 
     coroutine::Task<Result> AsyncTransaction::query_async(std::string sql, std::vector<Value> params)
     {
-        co_return co_await WorkerAwaiter<Result>(state_, [sql = std::move(sql), params = std::move(params)](Connection &connection) {
-            return connection.query(sql, params);
-        });
+        co_return co_await WorkerAwaiter<Result>(
+            state_, [sql = std::move(sql), params = std::move(params)](Connection &connection) {
+                return connection.query(sql, params);
+            });
     }
 
     coroutine::Task<void> AsyncTransaction::commit_async()
     {
-        co_await WorkerAwaiter<void>(state_, [](Connection &connection) {
-            connection.commit();
-        });
+        co_await WorkerAwaiter<void>(state_, [](Connection &connection) { connection.commit(); });
         completed_ = true;
     }
 
     coroutine::Task<void> AsyncTransaction::rollback_async()
     {
-        co_await WorkerAwaiter<void>(state_, [](Connection &connection) {
-            connection.rollback();
-        });
+        co_await WorkerAwaiter<void>(state_, [](Connection &connection) { connection.rollback(); });
         completed_ = true;
     }
 
@@ -444,4 +415,4 @@ namespace yuan::mysql
         } catch (...) {
         }
     }
-}
+} // namespace yuan::mysql

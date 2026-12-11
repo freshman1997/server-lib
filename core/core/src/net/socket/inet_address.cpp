@@ -268,6 +268,101 @@ namespace yuan::net
         return resolved_ip;
     }
 
+    std::vector<InetAddress> InetAddress::resolve_all(const std::string & host, int port)
+    {
+        std::vector<InetAddress> endpoints;
+        if (host.empty()) {
+            return endpoints;
+        }
+
+        addrinfo hints{};
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+
+        addrinfo *result = nullptr;
+        const std::string port_str = port > 0 ? std::to_string(port) : std::string();
+        const char *service = port_str.empty() ? nullptr : port_str.c_str();
+        if (::getaddrinfo(host.c_str(), service, &hints, &result) != 0 || result == nullptr) {
+            return endpoints;
+        }
+
+        for (addrinfo *it = result; it != nullptr; it = it->ai_next) {
+            if (it->ai_family == AF_INET && it->ai_addrlen >= sizeof(sockaddr_in)) {
+                auto sa = *reinterpret_cast<const sockaddr_in *>(it->ai_addr);
+                if (port > 0) {
+                    sa.sin_port = endian::hostToNetwork16(static_cast<uint16_t>(port));
+                }
+                endpoints.emplace_back(sa);
+            } else if (it->ai_family == AF_INET6 && it->ai_addrlen >= sizeof(sockaddr_in6)) {
+                auto sa6 = *reinterpret_cast<const sockaddr_in6 *>(it->ai_addr);
+                if (port > 0) {
+                    sa6.sin6_port = endian::hostToNetwork16(static_cast<uint16_t>(port));
+                }
+                endpoints.emplace_back(sa6);
+            }
+        }
+
+        ::freeaddrinfo(result);
+        return endpoints;
+    }
+
+    bool InetAddress::is_valid_ipv4(const std::string & ip)
+    {
+        if (ip.empty()) {
+            return false;
+        }
+        in_addr addr4{};
+        return ::inet_pton(AF_INET, ip.c_str(), &addr4) == 1;
+    }
+
+    bool InetAddress::is_valid_ipv6(const std::string & ip)
+    {
+        if (ip.empty()) {
+            return false;
+        }
+        in6_addr addr6{};
+        return ::inet_pton(AF_INET6, ip.c_str(), &addr6) == 1;
+    }
+
+    std::string InetAddress::from_ipv4_net(uint32_t net_ip)
+    {
+        in_addr addr4{};
+        addr4.s_addr = net_ip;
+        std::array<char, INET_ADDRSTRLEN> buf{};
+        if (::inet_ntop(AF_INET, &addr4, buf.data(), static_cast<socklen_t>(buf.size())) != nullptr) {
+            return std::string(buf.data());
+        }
+        return {};
+    }
+
+    std::string InetAddress::from_ipv4_bytes(const uint8_t *bytes)
+    {
+        if (!bytes) {
+            return {};
+        }
+        in_addr addr4{};
+        ::memcpy(&addr4.s_addr, bytes, 4);
+        std::array<char, INET_ADDRSTRLEN> buf{};
+        if (::inet_ntop(AF_INET, &addr4, buf.data(), static_cast<socklen_t>(buf.size())) != nullptr) {
+            return std::string(buf.data());
+        }
+        return {};
+    }
+
+    std::string InetAddress::from_ipv6_bytes(const uint8_t *bytes)
+    {
+        if (!bytes) {
+            return {};
+        }
+        in6_addr addr6{};
+        ::memcpy(&addr6, bytes, 16);
+        std::array<char, INET6_ADDRSTRLEN> buf{};
+        if (::inet_ntop(AF_INET6, &addr6, buf.data(), static_cast<socklen_t>(buf.size())) != nullptr) {
+            return std::string(buf.data());
+        }
+        return {};
+    }
+
     void InetAddress::init_address()
     {
         ::memset(&addr_, 0, sizeof(addr_));

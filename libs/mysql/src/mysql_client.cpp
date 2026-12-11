@@ -20,26 +20,26 @@ namespace yuan::mysql
 #ifdef MYSQL_OPT_SSL_MODE
             unsigned int ssl_mode = SSL_MODE_PREFERRED;
             switch (mode) {
-            case SslMode::Disabled:
-                ssl_mode = SSL_MODE_DISABLED;
-                mysql_options(mysql, MYSQL_OPT_SSL_MODE, &ssl_mode);
-                return;
-            case SslMode::Preferred:
-                ssl_mode = SSL_MODE_PREFERRED;
-                mysql_options(mysql, MYSQL_OPT_SSL_MODE, &ssl_mode);
-                return;
-            case SslMode::Required:
-                ssl_mode = SSL_MODE_REQUIRED;
-                mysql_options(mysql, MYSQL_OPT_SSL_MODE, &ssl_mode);
-                return;
-            case SslMode::VerifyCa:
-                ssl_mode = SSL_MODE_VERIFY_CA;
-                mysql_options(mysql, MYSQL_OPT_SSL_MODE, &ssl_mode);
-                return;
-            case SslMode::VerifyIdentity:
-                ssl_mode = SSL_MODE_VERIFY_IDENTITY;
-                mysql_options(mysql, MYSQL_OPT_SSL_MODE, &ssl_mode);
-                return;
+                case SslMode::Disabled:
+                    ssl_mode = SSL_MODE_DISABLED;
+                    mysql_options(mysql, MYSQL_OPT_SSL_MODE, &ssl_mode);
+                    return;
+                case SslMode::Preferred:
+                    ssl_mode = SSL_MODE_PREFERRED;
+                    mysql_options(mysql, MYSQL_OPT_SSL_MODE, &ssl_mode);
+                    return;
+                case SslMode::Required:
+                    ssl_mode = SSL_MODE_REQUIRED;
+                    mysql_options(mysql, MYSQL_OPT_SSL_MODE, &ssl_mode);
+                    return;
+                case SslMode::VerifyCa:
+                    ssl_mode = SSL_MODE_VERIFY_CA;
+                    mysql_options(mysql, MYSQL_OPT_SSL_MODE, &ssl_mode);
+                    return;
+                case SslMode::VerifyIdentity:
+                    ssl_mode = SSL_MODE_VERIFY_IDENTITY;
+                    mysql_options(mysql, MYSQL_OPT_SSL_MODE, &ssl_mode);
+                    return;
             }
 #else
             if (mode == SslMode::Required || mode == SslMode::VerifyCa || mode == SslMode::VerifyIdentity) {
@@ -98,7 +98,7 @@ namespace yuan::mysql
             }();
             (void)initialized;
         }
-    }
+    } // namespace
 
     MysqlError::MysqlError(unsigned int code, std::string sql_state, std::string message)
         : std::runtime_error(std::move(message)), code_(code), sql_state_(std::move(sql_state))
@@ -129,7 +129,8 @@ namespace yuan::mysql
     {
         Value decode_mysql_text(const char *data, unsigned long length, enum_field_types type, unsigned int flags)
         {
-            if (!data) return std::monostate{};
+            if (!data)
+                return std::monostate{};
             const std::string text(data, length);
             switch (type) {
                 case MYSQL_TYPE_TINY:
@@ -140,11 +141,13 @@ namespace yuan::mysql
                     if (flags & UNSIGNED_FLAG) {
                         std::uint64_t value = 0;
                         const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-                        if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size()) return value;
+                        if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size())
+                            return value;
                     } else {
                         std::int64_t value = 0;
                         const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-                        if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size()) return value;
+                        if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size())
+                            return value;
                     }
                     break;
                 case MYSQL_TYPE_FLOAT:
@@ -152,7 +155,8 @@ namespace yuan::mysql
                     char *end = nullptr;
                     errno = 0;
                     const auto value = std::strtod(text.c_str(), &end);
-                    if (errno == 0 && end == text.c_str() + text.size()) return value;
+                    if (errno == 0 && end == text.c_str() + text.size())
+                        return value;
                     break;
                 }
                 default:
@@ -160,7 +164,7 @@ namespace yuan::mysql
             }
             return text;
         }
-    }
+    } // namespace
 
     ThreadGuard::ThreadGuard()
     {
@@ -175,9 +179,7 @@ namespace yuan::mysql
         mysql_thread_end();
     }
 
-    Row::Row(std::vector<Value> values) : values_(std::move(values))
-    {
-    }
+    Row::Row(std::vector<Value> values) : values_(std::move(values)) {}
 
     std::size_t Row::size() const noexcept
     {
@@ -250,8 +252,7 @@ namespace yuan::mysql
     }
 
     Connection::Connection(Connection &&other) noexcept
-        : mysql_(std::exchange(other.mysql_, nullptr)),
-          connected_(std::exchange(other.connected_, false)),
+        : mysql_(std::exchange(other.mysql_, nullptr)), connected_(std::exchange(other.connected_, false)),
           options_(std::move(other.options_))
     {
     }
@@ -286,7 +287,7 @@ namespace yuan::mysql
         if (!ret) {
             throw_last_error("connect");
         }
-        
+
         connected_ = true;
     }
 
@@ -438,8 +439,8 @@ namespace yuan::mysql
         }
 
         std::string escaped(value.size() * 2 + 1, '\0');
-        unsigned long length = mysql_real_escape_string(mysql_, escaped.data(), value.data(),
-                                                       static_cast<unsigned long>(value.size()));
+        unsigned long length =
+            mysql_real_escape_string(mysql_, escaped.data(), value.data(), static_cast<unsigned long>(value.size()));
         escaped.resize(length);
         return escaped;
     }
@@ -475,7 +476,8 @@ namespace yuan::mysql
         std::string message(operation);
         message += " failed: ";
         message += mysql_ ? mysql_error(mysql_) : "mysql handle is null";
-        throw MysqlError(mysql_ ? mysql_errno(mysql_) : 0, mysql_ ? mysql_sqlstate(mysql_) : "HY000", std::move(message));
+        throw MysqlError(mysql_ ? mysql_errno(mysql_) : 0, mysql_ ? mysql_sqlstate(mysql_) : "HY000",
+                         std::move(message));
     }
 
     Result Connection::read_result(MYSQL_RES *result)
@@ -529,9 +531,7 @@ namespace yuan::mysql
         close();
     }
 
-    Statement::Statement(Statement &&other) noexcept : stmt_(std::exchange(other.stmt_, nullptr))
-    {
-    }
+    Statement::Statement(Statement &&other) noexcept : stmt_(std::exchange(other.stmt_, nullptr)) {}
 
     Statement &Statement::operator=(Statement &&other) noexcept
     {
@@ -695,4 +695,4 @@ namespace yuan::mysql
         mysql_stmt_free_result(stmt_);
         return Result(std::move(columns), std::move(rows));
     }
-}
+} // namespace yuan::mysql

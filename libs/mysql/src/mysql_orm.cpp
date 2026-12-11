@@ -23,7 +23,7 @@ namespace yuan::mysql::orm
                 sql += "?";
             }
         }
-    }
+    } // namespace
 
     FieldValue field(std::string name, Value value)
     {
@@ -86,9 +86,7 @@ namespace yuan::mysql::orm
         params.insert(params.end(), params_.begin(), params_.end());
     }
 
-    InsertBuilder::InsertBuilder(std::string table) : table_(std::move(table))
-    {
-    }
+    InsertBuilder::InsertBuilder(std::string table) : table_(std::move(table)) {}
 
     InsertBuilder &InsertBuilder::value(std::string field, Value value)
     {
@@ -124,9 +122,7 @@ namespace yuan::mysql::orm
         return command;
     }
 
-    UpdateBuilder::UpdateBuilder(std::string table) : table_(std::move(table))
-    {
-    }
+    UpdateBuilder::UpdateBuilder(std::string table) : table_(std::move(table)) {}
 
     UpdateBuilder &UpdateBuilder::set(std::string field, Value value)
     {
@@ -167,9 +163,7 @@ namespace yuan::mysql::orm
         return command;
     }
 
-    DeleteBuilder::DeleteBuilder(std::string table) : table_(std::move(table))
-    {
-    }
+    DeleteBuilder::DeleteBuilder(std::string table) : table_(std::move(table)) {}
 
     DeleteBuilder &DeleteBuilder::where_eq(std::string field, Value value)
     {
@@ -192,9 +186,7 @@ namespace yuan::mysql::orm
         return command;
     }
 
-    SelectBuilder::SelectBuilder(std::string table) : table_(std::move(table))
-    {
-    }
+    SelectBuilder::SelectBuilder(std::string table) : table_(std::move(table)) {}
 
     SelectBuilder &SelectBuilder::columns(std::vector<std::string> columns)
     {
@@ -321,7 +313,8 @@ namespace yuan::mysql::orm
         return insert_into(schema_.table).values(std::move(values)).build();
     }
 
-    SqlCommand SqlGenerator::update_by_primary_key(std::vector<FieldValue> values, std::vector<FieldValue> primary_key) const
+    SqlCommand SqlGenerator::update_by_primary_key(std::vector<FieldValue> values,
+                                                   std::vector<FieldValue> primary_key) const
     {
         validate_values(values, false);
         validate_values(primary_key, true);
@@ -405,9 +398,9 @@ namespace yuan::mysql::orm
 
         bool has_update = false;
         for (const FieldValue &value : values) {
-            const auto column = std::find_if(schema_.columns.begin(), schema_.columns.end(), [&](const TableColumn &candidate) {
-                return candidate.name == value.field;
-            });
+            const auto column =
+                std::find_if(schema_.columns.begin(), schema_.columns.end(),
+                             [&](const TableColumn &candidate) { return candidate.name == value.field; });
             if (column != schema_.columns.end() && column->primary_key) {
                 continue;
             }
@@ -430,9 +423,8 @@ namespace yuan::mysql::orm
     void SqlGenerator::validate_field(std::string_view field) const
     {
         require_identifier(field);
-        const auto found = std::find_if(schema_.columns.begin(), schema_.columns.end(), [&](const TableColumn &column) {
-            return column.name == field;
-        });
+        const auto found = std::find_if(schema_.columns.begin(), schema_.columns.end(),
+                                        [&](const TableColumn &column) { return column.name == field; });
         if (found == schema_.columns.end()) {
             throw std::invalid_argument("mysql schema field is unknown: " + std::string(field));
         }
@@ -445,11 +437,12 @@ namespace yuan::mysql::orm
         }
         for (const FieldValue &value : values) {
             validate_field(value.field);
-            const auto column = std::find_if(schema_.columns.begin(), schema_.columns.end(), [&](const TableColumn &candidate) {
-                return candidate.name == value.field;
-            });
+            const auto column =
+                std::find_if(schema_.columns.begin(), schema_.columns.end(),
+                             [&](const TableColumn &candidate) { return candidate.name == value.field; });
             if (!allow_auto_increment && column != schema_.columns.end() && column->auto_increment) {
-                throw std::invalid_argument("mysql insert/update value cannot include auto increment field: " + value.field);
+                throw std::invalid_argument("mysql insert/update value cannot include auto increment field: " +
+                                            value.field);
             }
         }
     }
@@ -478,9 +471,7 @@ namespace yuan::mysql::orm
         }
     }
 
-    RecordSqlGenerator::RecordSqlGenerator(const RecordSchemaMapper &mapper) : mapper_(&mapper)
-    {
-    }
+    RecordSqlGenerator::RecordSqlGenerator(const RecordSchemaMapper &mapper) : mapper_(&mapper) {}
 
     SqlCommand RecordSqlGenerator::insert(const Record &record) const
     {
@@ -493,9 +484,12 @@ namespace yuan::mysql::orm
         SqlGenerator generator(mapper_->table_schema(record));
         std::vector<FieldValue> values = mapper_->values(record);
         const std::vector<std::string> primary_key_fields = generator.primary_key_fields();
-        values.erase(std::remove_if(values.begin(), values.end(), [&](const FieldValue &value) {
-            return std::find(primary_key_fields.begin(), primary_key_fields.end(), value.field) != primary_key_fields.end();
-        }), values.end());
+        values.erase(std::remove_if(values.begin(), values.end(),
+                                    [&](const FieldValue &value) {
+                                        return std::find(primary_key_fields.begin(), primary_key_fields.end(),
+                                                         value.field) != primary_key_fields.end();
+                                    }),
+                     values.end());
         return generator.update_by_primary_key(std::move(values), mapper_->primary_key_values(record));
     }
 
@@ -505,8 +499,7 @@ namespace yuan::mysql::orm
         return generator.delete_by_primary_key(mapper_->primary_key_values(record));
     }
 
-    SqlCommand RecordSqlGenerator::select_by_primary_key(const Record &record,
-                                                         std::vector<std::string> columns,
+    SqlCommand RecordSqlGenerator::select_by_primary_key(const Record &record, std::vector<std::string> columns,
                                                          std::optional<std::uint64_t> limit) const
     {
         SqlGenerator generator(mapper_->table_schema(record));
@@ -524,4 +517,4 @@ namespace yuan::mysql::orm
         SqlGenerator generator(mapper_->table_schema(record));
         return generator.upsert(mapper_->values(record));
     }
-}
+} // namespace yuan::mysql::orm

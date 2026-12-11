@@ -6,9 +6,12 @@ option(YUAN_QUIC_ENABLE_OPENSSL_BACKEND "Enable the ngtcp2 OpenSSL crypto backen
 set(YUAN_NGTCP2_LIBRARY "" CACHE FILEPATH "Path to a built libngtcp2 library")
 set(YUAN_NGTCP2_CRYPTO_LIBRARY "" CACHE FILEPATH "Path to a built ngtcp2 OpenSSL crypto helper library")
 
-add_library(QuicProto src/quic_transport.cpp)
+add_library(QuicProto
+    src/quic_transport.cpp
+    src/quic_client.cpp
+    src/quic_server.cpp)
 target_compile_features(QuicProto PUBLIC cxx_std_20)
-target_link_libraries(QuicProto PUBLIC UdpSocketProto Logger)
+target_link_libraries(QuicProto PUBLIC CoreSocket Logger)
 target_include_directories(QuicProto PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
@@ -59,7 +62,7 @@ if (YUAN_QUIC_ENABLE_NGTCP2)
     option(YUAN_QUIC_BUILD_LOOPBACK_TEST "Build QUIC Initial loopback test" OFF)
     if (YUAN_QUIC_BUILD_LOOPBACK_TEST AND YUAN_NGTCP2_LIBRARY AND YUAN_QUIC_ENABLE_OPENSSL_BACKEND)
         add_executable(quic_initial_loopback_test test/quic_initial_loopback_test.cpp)
-        target_link_libraries(quic_initial_loopback_test PRIVATE QuicProto UdpSocketProto)
+        target_link_libraries(quic_initial_loopback_test PRIVATE QuicProto CoreSocket)
         add_test(NAME quic_initial_loopback_test COMMAND quic_initial_loopback_test)
     endif()
 else()

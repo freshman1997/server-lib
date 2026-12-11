@@ -4,12 +4,42 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#include <wincrypt.h>
+#endif
+
 #include <memory>
 #include <climits>
 
 namespace yuan::net::tunnel {
 namespace {
 void set_error(std::string *error, const char *message) { if (error) *error = message; }
+
+bool load_system_ca_store(SSL_CTX *ctx) {
+    bool loaded = SSL_CTX_set_default_verify_paths(ctx) == 1;
+#ifdef _WIN32
+    HCERTSTORE sys_store = CertOpenSystemStoreA(0, "ROOT");
+    if (sys_store) {
+        X509_STORE *x509_store = SSL_CTX_get_cert_store(ctx);
+        PCCERT_CONTEXT cert_ctx = nullptr;
+        std::size_t added = 0;
+        while ((cert_ctx = CertEnumCertificatesInStore(sys_store, cert_ctx)) != nullptr) {
+            const unsigned char *der = cert_ctx->pbCertEncoded;
+            X509 *x509 = d2i_X509(nullptr, &der, static_cast<long>(cert_ctx->cbCertEncoded));
+            if (x509) {
+                if (x509_store && X509_STORE_add_cert(x509_store, x509) == 1) {
+                    ++added;
+                }
+                X509_free(x509);
+            }
+        }
+        CertCloseStore(sys_store, 0);
+        if (added > 0) loaded = true;
+    }
+#endif
+    return loaded;
+}
 
 class OpenSslSecureChannel final : public SecureChannel {
 public:
@@ -38,14 +68,14 @@ public:
                 SSL_CTX_set_verify(ctx_.get(), options.require_client_certificate
                     ? SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT : SSL_VERIFY_PEER, nullptr);
                 const bool loaded = options.trust_store.empty()
-                    ? SSL_CTX_set_default_verify_paths(ctx_.get()) == 1
+                    ? load_system_ca_store(ctx_.get())
                     : SSL_CTX_load_verify_locations(ctx_.get(), options.trust_store.c_str(), nullptr) == 1;
                 if (!loaded) { set_error(error, "server TLS trust store initialization failed"); return false; }
             }
         } else if (options.verify_peer) {
             SSL_CTX_set_verify(ctx_.get(), SSL_VERIFY_PEER, nullptr);
             const bool loaded = options.trust_store.empty()
-                ? SSL_CTX_set_default_verify_paths(ctx_.get()) == 1
+                ? load_system_ca_store(ctx_.get())
                 : SSL_CTX_load_verify_locations(ctx_.get(), options.trust_store.c_str(), nullptr) == 1;
             if (!loaded) { set_error(error, "TLS trust store initialization failed"); return false; }
         } else {
@@ -56,6 +86,7 @@ public:
         if (!ssl_ || SSL_set_fd(ssl_.get(), socket_fd) != 1) {
             set_error(error, "SSL socket initialization failed"); return false;
         }
+        SSL_set_mode(ssl_.get(), SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
         if (role == SecureChannelRole::server) SSL_set_accept_state(ssl_.get());
         else {
             SSL_set_connect_state(ssl_.get());
@@ -81,9 +112,72 @@ public:
         return true;
     }
 
+    ChannelIoStatus handshake_step(std::string *error) override {
+        if (!ssl_) { set_error(error, "TLS channel is not initialized"); return ChannelIoStatus::error; }
+        const int rc = SSL_do_handshake(ssl_.get());
+        if (rc == 1) {
+            if (role_ == SecureChannelRole::client && verify_peer_ && SSL_get_verify_result(ssl_.get()) != X509_V_OK) {
+                set_error(error, "TLS peer certificate verification failed");
+                return ChannelIoStatus::error;
+            }
+            verified_ = !verify_peer_ || SSL_get_verify_result(ssl_.get()) == X509_V_OK;
+            return ChannelIoStatus::ok;
+        }
+        const int ssl_err = SSL_get_error(ssl_.get(), rc);
+        if (ssl_err == SSL_ERROR_WANT_READ) return ChannelIoStatus::want_read;
+        if (ssl_err == SSL_ERROR_WANT_WRITE) return ChannelIoStatus::want_write;
+        if (ssl_err == SSL_ERROR_ZERO_RETURN || rc == 0) return ChannelIoStatus::closed;
+        set_error(error, "TLS handshake failed");
+        return ChannelIoStatus::error;
+    }
+
     int read(void *buffer, std::size_t size, std::string *error) override { return io(false, buffer, size, error); }
     int write(const void *buffer, std::size_t size, std::string *error) override {
         return io(true, const_cast<void *>(buffer), size, error);
+    }
+
+    ChannelIoStatus read_nonblocking(void *buffer, std::size_t size, std::size_t &bytes_read,
+                                     std::string *error) override {
+        bytes_read = 0;
+        if (!ssl_ || size > static_cast<std::size_t>(INT_MAX)) {
+            set_error(error, "invalid TLS I/O state");
+            return ChannelIoStatus::error;
+        }
+        const int rc = SSL_read(ssl_.get(), buffer, static_cast<int>(size));
+        if (rc > 0) {
+            bytes_read = static_cast<std::size_t>(rc);
+            return ChannelIoStatus::ok;
+        }
+        const int ssl_err = SSL_get_error(ssl_.get(), rc);
+        if (ssl_err == SSL_ERROR_WANT_READ) return ChannelIoStatus::want_read;
+        if (ssl_err == SSL_ERROR_WANT_WRITE) return ChannelIoStatus::want_write;
+        if (ssl_err == SSL_ERROR_ZERO_RETURN || rc == 0) return ChannelIoStatus::closed;
+        set_error(error, "TLS read failed");
+        return ChannelIoStatus::error;
+    }
+
+    ChannelIoStatus write_nonblocking(const void *buffer, std::size_t size, std::size_t &bytes_written,
+                                      std::string *error) override {
+        bytes_written = 0;
+        if (!ssl_ || size > static_cast<std::size_t>(INT_MAX)) {
+            set_error(error, "invalid TLS I/O state");
+            return ChannelIoStatus::error;
+        }
+        const int rc = SSL_write(ssl_.get(), buffer, static_cast<int>(size));
+        if (rc > 0) {
+            bytes_written = static_cast<std::size_t>(rc);
+            return ChannelIoStatus::ok;
+        }
+        const int ssl_err = SSL_get_error(ssl_.get(), rc);
+        if (ssl_err == SSL_ERROR_WANT_READ) return ChannelIoStatus::want_read;
+        if (ssl_err == SSL_ERROR_WANT_WRITE) return ChannelIoStatus::want_write;
+        if (ssl_err == SSL_ERROR_ZERO_RETURN || rc == 0) return ChannelIoStatus::closed;
+        set_error(error, "TLS write failed");
+        return ChannelIoStatus::error;
+    }
+
+    bool has_pending_read() const noexcept override {
+        return ssl_ && SSL_pending(ssl_.get()) > 0;
     }
     bool peer_verified() const noexcept override { return verified_; }
     std::string peer_identity() const override {

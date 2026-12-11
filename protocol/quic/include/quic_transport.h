@@ -16,6 +16,7 @@ struct Options {
     std::string server_name;
     uint16_t port = 4433;
     bool verify_peer = true;
+    std::string trust_store;
     uint16_t local_port = 0;
 };
 
@@ -47,6 +48,7 @@ public:
     virtual bool send_initial_packet(std::string *error = nullptr) = 0;
     virtual bool tls_session_ready() const noexcept = 0;
     virtual uint16_t local_port() const noexcept = 0;
+    virtual int native_handle() const noexcept { return -1; }
     virtual ConnectionPhase connection_phase() const noexcept = 0;
     virtual bool open_stream(uint64_t &stream_id, std::string *error = nullptr) = 0;
     virtual bool write(uint64_t stream_id, const std::vector<uint8_t> &data, std::string *error = nullptr) = 0;
@@ -70,6 +72,7 @@ public:
     virtual void clear_received_stream_data() noexcept = 0;
     virtual std::vector<StreamData> take_received_streams() = 0;
     virtual uint16_t local_port() const noexcept = 0;
+    virtual int native_handle() const noexcept { return -1; }
     virtual void close() noexcept = 0;
 };
 
@@ -95,6 +98,7 @@ public:
     virtual bool configure(const ServerOptions &options, std::string *error = nullptr) = 0;
     virtual bool listen(std::string *error = nullptr) = 0;
     virtual uint16_t local_port() const noexcept = 0;
+    virtual int native_handle() const noexcept { return -1; }
     virtual PollResult poll(std::vector<std::shared_ptr<ServerConnection>> &connections,
                             std::string *error = nullptr) = 0;
     virtual void close() noexcept = 0;

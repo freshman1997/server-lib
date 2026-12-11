@@ -97,6 +97,7 @@ namespace yuan::net
         uint64_t next_generation_ = 1;
         uint32_t idle_streak_ = 0;
         std::atomic<std::thread::id> loop_thread_id_;
+        std::atomic_bool wakeup_pending_{false};
 #ifdef _WIN32
         int wakeup_fd_ = -1;
         sockaddr_in wakeup_addr_{};
@@ -249,6 +250,7 @@ namespace yuan::net
         {
 #ifdef _WIN32
             if (wakeup_fd_ == -1) {
+                wakeup_pending_.store(false, std::memory_order_seq_cst);
                 return;
             }
             char buf[128];
@@ -265,6 +267,7 @@ namespace yuan::net
             }
 #else
             if (wakeup_read_fd_ == -1) {
+                wakeup_pending_.store(false, std::memory_order_seq_cst);
                 return;
             }
 
@@ -281,12 +284,17 @@ namespace yuan::net
                 break;
             }
 #endif
+            wakeup_pending_.store(false, std::memory_order_seq_cst);
         }
 
         void notify_wakeup_fd() noexcept
         {
+            if (wakeup_pending_.exchange(true, std::memory_order_seq_cst)) {
+                return;
+            }
 #ifdef _WIN32
             if (wakeup_fd_ == -1) {
+                wakeup_pending_.store(false, std::memory_order_release);
                 return;
             }
 
@@ -306,6 +314,7 @@ namespace yuan::net
             }
 #else
             if (wakeup_write_fd_ == -1) {
+                wakeup_pending_.store(false, std::memory_order_release);
                 return;
             }
 

@@ -1,11 +1,10 @@
 #include "rtsp_server.h"
 #include "rtsp_server_config.h"
+#include "net/runtime/network_runtime.h"
 
-#include <chrono>
 #include <csignal>
 #include <iostream>
 #include <string>
-#include <thread>
 
 namespace
 {
@@ -19,9 +18,9 @@ void signal_handler(int)
 
 int main(int argc, char **argv)
 {
-#ifndef _WIN32
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
+#ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);
 #endif
 
@@ -44,6 +43,7 @@ int main(int argc, char **argv)
 
     const auto &config = parse_result.config;
 
+    yuan::net::NetworkRuntime runtime;
     yuan::net::rtsp::RtspServer server;
     yuan::net::rtsp::RtspObservabilityConfig obs;
     obs.enable_log = config.enable_log;
@@ -54,7 +54,7 @@ int main(int argc, char **argv)
     obs.udp_retry_max_backoff_ms = config.udp_retry_max_backoff_ms;
     server.configure_observability(obs);
 
-    if (!server.init(config.port)) {
+    if (!server.init(config.port, runtime)) {
         std::cerr << "failed to start rtsp server on port " << config.port << '\n';
         return 1;
     }
@@ -67,17 +67,14 @@ int main(int argc, char **argv)
               << " base_ms=" << config.udp_retry_base_backoff_ms
               << " max_ms=" << config.udp_retry_max_backoff_ms << '\n';
 
-    std::thread server_thread([&server]() {
-        server.serve();
+    server.serve();
+    const auto shutdown_check = runtime.schedule_periodic_forever(50, 50, [&runtime]() {
+        if (!g_running) {
+            runtime.stop();
+        }
     });
-
-    while (g_running) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-
+    runtime.run();
+    shutdown_check.cancel();
     server.stop();
-    if (server_thread.joinable()) {
-        server_thread.join();
-    }
     return 0;
 }

@@ -2,6 +2,7 @@
 #define __INET_ADDRESS_H__
 #include <cstdint>
 #include <string>
+#include <vector>
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -100,6 +101,18 @@ namespace yuan::net
         static std::string get_ipv4_address_by_host(const std::string &host);
 
         static std::string get_ipv6_address_by_host(const std::string &host);
+
+        static std::vector<InetAddress> resolve_all(const std::string &host, int port = 0);
+
+        static bool is_valid_ipv4(const std::string &ip);
+
+        static bool is_valid_ipv6(const std::string &ip);
+
+        static std::string from_ipv4_net(uint32_t net_ip);
+
+        static std::string from_ipv4_bytes(const uint8_t *bytes);
+
+        static std::string from_ipv6_bytes(const uint8_t *bytes);
 
     private:
         int port_;

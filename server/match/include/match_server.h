@@ -4,6 +4,8 @@
 #include <memory>
 #include <string>
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include "match_pool.h"
 
 namespace yuan::log { class Logger; }
@@ -67,6 +69,8 @@ namespace match
         std::unique_ptr<MatchPool> match_pool_;
         std::shared_ptr<yuan::log::Logger> logger_;
         std::atomic<bool> running_;
+        std::mutex stop_mutex_;
+        std::condition_variable stop_cv_;
         uint32_t match_interval_ms_;
         uint32_t monitor_interval_ms_;
     };

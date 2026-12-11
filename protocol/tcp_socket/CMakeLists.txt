@@ -1,8 +1,0 @@
-cmake_minimum_required(VERSION 3.12)
-project(TcpSocketProto)
-add_library(TcpSocketProto src/tcp_socket.cpp)
-target_compile_features(TcpSocketProto PUBLIC cxx_std_20)
-target_include_directories(TcpSocketProto PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include")
-if (WIN32)
-  target_link_libraries(TcpSocketProto PUBLIC ws2_32)
-endif()

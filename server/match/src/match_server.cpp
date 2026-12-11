@@ -5,7 +5,6 @@
 #include "timer/timer_task.h"
 #include <chrono>
 #include <iostream>
-#include <thread>
 
 namespace match
 {
@@ -66,12 +65,14 @@ namespace match
 
     void MatchServer::stop()
     {
-        if (!running_.load())
         {
-            return;
+            std::lock_guard lock(stop_mutex_);
+            if (!running_.exchange(false)) {
+                return;
+            }
         }
 
-        running_.store(false);
+        stop_cv_.notify_all();
         logger_->log_fmt(log::Level::info, "Match server stopped");
     }
 
@@ -107,7 +108,11 @@ namespace match
         while (running_.load())
         {
             timer_manager.run_due_timers();
-            std::this_thread::sleep_for(std::chrono::milliseconds(timer_manager.poll_timeout(50, 1)));
+            const uint32_t wait_ms = timer_manager.poll_timeout(50, 50);
+            std::unique_lock<std::mutex> lock(stop_mutex_);
+            stop_cv_.wait_for(lock, std::chrono::milliseconds(wait_ms), [this]() {
+                return !running_.load();
+            });
         }
     }
 

@@ -4,8 +4,6 @@
 #include <fstream>
 #include <iostream>
 #include <string>
-#include <thread>
-#include <chrono>
 
 #include "nlohmann/json.hpp"
 
@@ -141,9 +139,9 @@ namespace
 
 int main(int argc, char **argv)
 {
-#ifndef _WIN32
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
+#ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);
 #endif
 
@@ -306,17 +304,13 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    std::thread runtime_thread([&runtime]() {
-        runtime.run();
+    const auto shutdown_check = runtime.schedule_periodic_forever(20, 20, [&runtime]() {
+        if (!g_running) {
+            runtime.stop();
+        }
     });
-
-    while (g_running) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
-
+    runtime.run();
+    shutdown_check.cancel();
     server.quit();
-    if (runtime_thread.joinable()) {
-        runtime_thread.join();
-    }
     return 0;
 }

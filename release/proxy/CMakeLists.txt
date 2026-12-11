@@ -8,6 +8,7 @@ set(RELEASE_PROXY_OUTPUT_DIR "${CMAKE_BINARY_DIR}/release/proxy")
 add_executable(release_proxy_tool proxy_tool_main.cpp)
 target_compile_features(release_proxy_tool PUBLIC cxx_std_20)
 target_link_libraries(release_proxy_tool PUBLIC Socks5Proto)
+target_link_libraries(release_proxy_tool PRIVATE Core)
 target_include_directories(release_proxy_tool PUBLIC
     "${CMAKE_SOURCE_DIR}"
 )
