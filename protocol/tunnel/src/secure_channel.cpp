@@ -159,6 +159,9 @@ namespace yuan::net::tunnel
                     set_error(error, "TLS channel is not initialized");
                     return ChannelIoStatus::error;
                 }
+                // SSL_get_error requires a clean thread-local error queue. A poller
+                // thread may have just handled a TLS failure on a different connection.
+                ERR_clear_error();
                 const int rc = SSL_do_handshake(ssl_.get());
                 if (rc == 1) {
                     if (role_ == SecureChannelRole::client && verify_peer_ &&
@@ -197,6 +200,7 @@ namespace yuan::net::tunnel
                     set_error(error, "invalid TLS I/O state");
                     return ChannelIoStatus::error;
                 }
+                ERR_clear_error();
                 const int rc = SSL_read(ssl_.get(), buffer, static_cast<int>(size));
                 if (rc > 0) {
                     bytes_read = static_cast<std::size_t>(rc);
@@ -221,6 +225,7 @@ namespace yuan::net::tunnel
                     set_error(error, "invalid TLS I/O state");
                     return ChannelIoStatus::error;
                 }
+                ERR_clear_error();
                 const int rc = SSL_write(ssl_.get(), buffer, static_cast<int>(size));
                 if (rc > 0) {
                     bytes_written = static_cast<std::size_t>(rc);
