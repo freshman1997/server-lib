@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -18,6 +19,8 @@
 #endif
 #include <windows.h>
 #include <wincrypt.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace yuan::net
@@ -130,6 +133,32 @@ namespace yuan::net
             bool loaded = SSL_CTX_set_default_verify_paths(ctx) == 1;
 #ifdef _WIN32
             loaded = load_windows_system_roots(ctx) || loaded;
+#else
+            const char *env_file = std::getenv("SSL_CERT_FILE");
+            const char *env_dir = std::getenv("SSL_CERT_DIR");
+            const bool has_env_override = (env_file && env_file[0] != '\0') || (env_dir && env_dir[0] != '\0');
+            if (!has_env_override) {
+                static constexpr const char *kSystemCaFiles[] = {
+                    "/etc/ssl/certs/ca-certificates.crt",
+                    "/etc/pki/tls/certs/ca-bundle.crt",
+                    "/etc/ssl/ca-bundle.pem",
+                    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+                    "/etc/ssl/cert.pem",
+                };
+                bool file_loaded = false;
+                for (const char *path : kSystemCaFiles) {
+                    if (::access(path, R_OK) == 0 && SSL_CTX_load_verify_locations(ctx, path, nullptr) == 1) {
+                        file_loaded = true;
+                        loaded = true;
+                        break;
+                    }
+                }
+                if (!file_loaded && ::access("/etc/ssl/certs", R_OK | X_OK) == 0 &&
+                    SSL_CTX_load_verify_locations(ctx, nullptr, "/etc/ssl/certs") == 1) {
+                    loaded = true;
+                }
+                ERR_clear_error();
+            }
 #endif
             return loaded;
         }

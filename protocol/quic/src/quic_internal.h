@@ -38,6 +38,7 @@
 #if YUAN_QUIC_HAS_OPENSSL_BACKEND
 #include <ngtcp2/ngtcp2_crypto.h>
 #include <ngtcp2/ngtcp2_crypto_ossl.h>
+#include <openssl/err.h>
 #include <openssl/rand.h>
 #include <openssl/ssl.h>
 #endif
