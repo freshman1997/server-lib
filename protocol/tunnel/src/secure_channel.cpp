@@ -7,10 +7,13 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <wincrypt.h>
+#else
+#include <unistd.h>
 #endif
 
-#include <memory>
 #include <climits>
+#include <cstdlib>
+#include <memory>
 
 namespace yuan::net::tunnel
 {
@@ -20,6 +23,30 @@ namespace yuan::net::tunnel
         {
             if (error)
                 *error = message;
+        }
+
+        void set_ssl_error(std::string *error, const char *prefix, SSL *ssl)
+        {
+            if (!error)
+                return;
+            std::string msg = prefix;
+            if (ssl) {
+                const long verify_res = SSL_get_verify_result(ssl);
+                if (verify_res != X509_V_OK) {
+                    msg += ": ";
+                    msg += X509_verify_cert_error_string(verify_res);
+                    *error = std::move(msg);
+                    return;
+                }
+            }
+            const unsigned long err = ERR_get_error();
+            if (err != 0) {
+                char buf[256]{};
+                ERR_error_string_n(err, buf, sizeof(buf));
+                msg += ": ";
+                msg += buf;
+            }
+            *error = std::move(msg);
         }
 
         bool load_system_ca_store(SSL_CTX *ctx)
@@ -44,6 +71,32 @@ namespace yuan::net::tunnel
                 CertCloseStore(sys_store, 0);
                 if (added > 0)
                     loaded = true;
+            }
+#else
+            const char *env_file = std::getenv("SSL_CERT_FILE");
+            const char *env_dir = std::getenv("SSL_CERT_DIR");
+            const bool has_env_override = (env_file && env_file[0] != '\0') || (env_dir && env_dir[0] != '\0');
+            if (!has_env_override) {
+                static constexpr const char *kSystemCaFiles[] = {
+                    "/etc/ssl/certs/ca-certificates.crt",
+                    "/etc/pki/tls/certs/ca-bundle.crt",
+                    "/etc/ssl/ca-bundle.pem",
+                    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+                    "/etc/ssl/cert.pem",
+                };
+                bool file_loaded = false;
+                for (const char *path : kSystemCaFiles) {
+                    if (::access(path, R_OK) == 0 && SSL_CTX_load_verify_locations(ctx, path, nullptr) == 1) {
+                        file_loaded = true;
+                        loaded = true;
+                        break;
+                    }
+                }
+                if (!file_loaded && ::access("/etc/ssl/certs", R_OK | X_OK) == 0 &&
+                    SSL_CTX_load_verify_locations(ctx, nullptr, "/etc/ssl/certs") == 1) {
+                    loaded = true;
+                }
+                ERR_clear_error();
             }
 #endif
             return loaded;
@@ -141,12 +194,12 @@ namespace yuan::net::tunnel
                     return false;
                 }
                 if (SSL_do_handshake(ssl_.get()) != 1) {
-                    set_error(error, "TLS handshake failed");
+                    set_ssl_error(error, "TLS handshake failed", ssl_.get());
                     return false;
                 }
                 if (role_ == SecureChannelRole::client && verify_peer_ &&
                     SSL_get_verify_result(ssl_.get()) != X509_V_OK) {
-                    set_error(error, "TLS peer certificate verification failed");
+                    set_ssl_error(error, "TLS peer certificate verification failed", ssl_.get());
                     return false;
                 }
                 verified_ = !verify_peer_ || SSL_get_verify_result(ssl_.get()) == X509_V_OK;
@@ -166,7 +219,7 @@ namespace yuan::net::tunnel
                 if (rc == 1) {
                     if (role_ == SecureChannelRole::client && verify_peer_ &&
                         SSL_get_verify_result(ssl_.get()) != X509_V_OK) {
-                        set_error(error, "TLS peer certificate verification failed");
+                        set_ssl_error(error, "TLS peer certificate verification failed", ssl_.get());
                         return ChannelIoStatus::error;
                     }
                     verified_ = !verify_peer_ || SSL_get_verify_result(ssl_.get()) == X509_V_OK;
@@ -179,7 +232,7 @@ namespace yuan::net::tunnel
                     return ChannelIoStatus::want_write;
                 if (ssl_err == SSL_ERROR_ZERO_RETURN || rc == 0)
                     return ChannelIoStatus::closed;
-                set_error(error, "TLS handshake failed");
+                set_ssl_error(error, "TLS handshake failed", ssl_.get());
                 return ChannelIoStatus::error;
             }
 
