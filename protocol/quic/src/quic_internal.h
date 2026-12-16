@@ -46,95 +46,12 @@
 #endif
 
 #if YUAN_QUIC_BACKEND_READY
+#include "quic_stream_inbox.h"
 #include "quic_stream_queue.h"
 #endif
 
 namespace yuan::net::quic
 {
-
-    class StreamInbox
-    {
-    public:
-        void push(int64_t stream_id, uint64_t offset, const uint8_t *data, std::size_t len, bool fin)
-        {
-            last_stream_id_ = stream_id;
-            StreamData event{stream_id, {}, fin};
-            event.offset = offset;
-            if (len) {
-                last_data_.insert(last_data_.end(), data, data + len);
-                event.data.assign(data, data + len);
-            }
-            queue_.push_back(std::move(event));
-        }
-
-        void reset(int64_t id, uint64_t code) { queue_.push_back({id, {}, false, true, code}); }
-
-        void push_datagram(const uint8_t *data, std::size_t size)
-        {
-            // Unreliable traffic has no receive credit to apply; drop at the cap.
-            if (datagrams_.size() >= 128 || size > kMaxDatagramPayload)
-                return;
-            auto &payload = datagrams_.emplace_back();
-            if (size)
-                payload.assign(data, data + size);
-        }
-
-        std::vector<std::vector<uint8_t>> take_datagrams()
-        {
-            std::vector<std::vector<uint8_t>> result;
-            result.swap(datagrams_);
-            return result;
-        }
-
-        bool has_data() const noexcept { return !last_data_.empty(); }
-        int64_t last_stream_id() const noexcept { return last_stream_id_; }
-        const std::vector<uint8_t> &last_data() const noexcept { return last_data_; }
-
-        void clear_legacy() noexcept
-        {
-            last_data_.clear();
-            last_stream_id_ = -1;
-        }
-
-        std::vector<StreamData> take_all()
-        {
-            std::vector<StreamData> result;
-            result.swap(queue_);
-            clear_legacy();
-            return result;
-        }
-
-#if YUAN_QUIC_BACKEND_READY
-        static void release_credit(ngtcp2_conn *conn, int64_t id, std::size_t size)
-        {
-            if (!conn || !size)
-                return;
-            ngtcp2_conn_extend_max_stream_offset(conn, id, size);
-            ngtcp2_conn_extend_max_offset(conn, size);
-        }
-
-        std::vector<StreamData> consume(ngtcp2_conn *conn)
-        {
-            auto events = take_all();
-            for (const auto &event : events)
-                release_credit(conn, event.stream_id, event.data.size());
-            return events;
-        }
-#endif
-
-        void clear_all() noexcept
-        {
-            clear_legacy();
-            queue_.clear();
-            datagrams_.clear();
-        }
-
-    private:
-        int64_t last_stream_id_ = -1;
-        std::vector<uint8_t> last_data_;
-        std::vector<StreamData> queue_;
-        std::vector<std::vector<uint8_t>> datagrams_;
-    };
 
     class QuicUtils
     {
@@ -557,7 +474,7 @@ namespace yuan::net::quic
         ngtcp2_crypto_conn_ref conn_ref_{};
         friend class QuicUtils;
         StreamQueue outbox_;
-        StreamInbox inbox_;
+        StreamInbox inbox_{StreamInbox::Mode::events_only};
     };
 
     class MultiServerEndpoint final : public ServerEndpoint

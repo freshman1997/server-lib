@@ -849,21 +849,15 @@ namespace yuan::net::quic
         }
 
         std::lock_guard lock(map_mutex_);
-        for (auto it = connections_.begin(); it != connections_.end();) {
-            if (it->second->closed()) {
-                const uint64_t dead_id = it->first;
-                it = connections_.erase(it);
-                for (auto cid_it = cid_to_conn_id_.begin(); cid_it != cid_to_conn_id_.end();) {
-                    if (cid_it->second == dead_id)
-                        cid_it = cid_to_conn_id_.erase(cid_it);
-                    else
-                        ++cid_it;
-                }
-            } else {
-                connections.push_back(it->second);
-                ++it;
-            }
-        }
+        const auto retired = std::erase_if(connections_, [&](const auto &entry) {
+            if (entry.second->closed())
+                return true;
+            connections.push_back(entry.second);
+            return false;
+        });
+        // Sweep all aliases once per batch, preserving any reassigned CID.
+        if (retired)
+            std::erase_if(cid_to_conn_id_, [&](const auto &entry) { return !connections_.contains(entry.second); });
         return any_received ? PollResult::received : PollResult::idle;
     }
 
