@@ -1,10 +1,12 @@
 #pragma once
 
 #include "buffer/buffer_chain.h"
+#include "net/socket/inet_address.h"
 #include <ngtcp2/ngtcp2.h>
 #include <algorithm>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,6 +31,14 @@ namespace yuan::net::quic
         size_t retained_ = 0;
 
     public:
+        struct PendingPacket {
+            InetAddress destination;
+            std::vector<uint8_t> bytes;
+        };
+
+        // At most one generated packet can be waiting for the UDP socket.
+        std::optional<PendingPacket> pending_packet;
+
         size_t write_capacity(int64_t id) const noexcept
         {
             constexpr size_t per_stream = 8 * 1024 * 1024;

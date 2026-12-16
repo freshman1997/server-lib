@@ -373,7 +373,7 @@ namespace yuan::net::quic
             return DatagramResult::unsupported;
         if (!socket_ || !handshake_completed())
             return DatagramResult::failed;
-        return QuicUtils::send_datagram(conn_, path_, *socket_, remote_address_, payload);
+        return QuicUtils::send_datagram(conn_, path_, *socket_, remote_address_, payload, outbox_);
 #else
         (void)payload;
         return DatagramResult::unsupported;
@@ -444,12 +444,21 @@ namespace yuan::net::quic
                 *error = "ngtcp2 produced no Initial packet";
             return false;
         }
-        if (!socket_ ||
-            socket_->send_to(remote_address_, packet.data(), packet.size()) != static_cast<int>(packet.size())) {
+        if (!socket_) {
             if (error)
-                *error = "QUIC Initial packet send failed";
+                *error = "QUIC Initial UDP socket is not open";
             return false;
         }
+#if YUAN_QUIC_BACKEND_READY
+        const auto status = QuicUtils::send_packet(*socket_, remote_address_, packet.data(), packet.size(),
+                                                   "client Initial", error);
+        if (status == QuicUtils::PacketSend::failed)
+            return false;
+        if (status == QuicUtils::PacketSend::blocked)
+            outbox_.pending_packet.emplace(StreamQueue::PendingPacket{remote_address_, std::move(packet)});
+        else
+            ngtcp2_conn_update_pkt_tx_time(conn_, QuicUtils::now_ns());
+#endif
         return true;
     }
 
@@ -713,6 +722,7 @@ namespace yuan::net::quic
             close();
             return false;
         }
+        QuicUtils::request_udp_send_buffer(*socket_);
         local_port_ = socket_->local_port();
         return true;
     }

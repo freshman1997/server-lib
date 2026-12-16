@@ -92,6 +92,7 @@ namespace yuan::net::quic
             close();
             return false;
         }
+        QuicUtils::request_udp_send_buffer(*socket_);
         local_port_ = socket_->local_port();
         OPENSSL_init_ssl(0, nullptr);
         ssl_ctx_ = SSL_CTX_new(TLS_server_method());
@@ -230,7 +231,7 @@ namespace yuan::net::quic
             return DatagramResult::unsupported;
         if (!socket_ || !handshake_completed())
             return DatagramResult::failed;
-        return QuicUtils::send_datagram(conn_, path_, *socket_, remote_address_, payload);
+        return QuicUtils::send_datagram(conn_, path_, *socket_, remote_address_, payload, outbox_);
     }
 
     std::vector<std::vector<uint8_t>> SingleServer::take_received_datagrams()
@@ -604,7 +605,7 @@ namespace yuan::net::quic
             return DatagramResult::unsupported;
         if (closed_ || !conn_ || !socket_ || !ngtcp2_conn_get_handshake_completed2(conn_))
             return DatagramResult::failed;
-        return QuicUtils::send_datagram(conn_, path_, *socket_, remote_address_, payload, send_mutex_);
+        return QuicUtils::send_datagram(conn_, path_, *socket_, remote_address_, payload, outbox_, send_mutex_);
     }
 
     std::vector<std::vector<uint8_t>> MultiServerConnection::take_received_datagrams()
@@ -726,6 +727,7 @@ namespace yuan::net::quic
             close();
             return false;
         }
+        QuicUtils::request_udp_send_buffer(*socket_);
         local_port_ = socket_->local_port();
         OPENSSL_init_ssl(0, nullptr);
         ssl_ctx_ = SSL_CTX_new(TLS_server_method());

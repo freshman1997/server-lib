@@ -1,8 +1,10 @@
 #pragma once
 
 #include "quic_transport.h"
+#include "net/socket/socket_ops.h"
 #include "net/socket/udp_socket.h"
 #include "logger.h"
+#include "platform/native_platform.h"
 
 #include <array>
 #include <atomic>
@@ -59,6 +61,16 @@ namespace yuan::net::quic
         QuicUtils() = delete;
 
         static constexpr std::size_t kServerCidLen = 8;
+
+        static void request_udp_send_buffer(const UdpSocket &socket)
+        {
+            // Absorb short bursts; the OS can cap the size below this request.
+            if (!socket::set_send_buffer_size(socket.native_handle(), 1024 * 1024)) {
+                const int error = platform::GetLastNativeError();
+                LOG_DEBUG("[quic] could not enlarge UDP send buffer: error={} ({})",
+                          error, platform::DescribeNativeError(error));
+            }
+        }
 
         static void log(const char *event, const std::string &detail = {})
         {
@@ -199,9 +211,52 @@ namespace yuan::net::quic
             };
         }
 
+        enum class PacketSend { sent, blocked, dropped, failed };
+
+        static PacketSend send_packet(UdpSocket &socket, const InetAddress &peer, const uint8_t *data,
+                                      std::size_t size, const char *role, std::string *error,
+                                      std::mutex *send_mutex = nullptr, bool log_block = true)
+        {
+            std::unique_lock<std::mutex> lock;
+            if (send_mutex)
+                lock = std::unique_lock(*send_mutex);
+            int sent;
+            int code;
+            do {
+                sent = socket.send_to(peer, data, size);
+                code = sent < 0 ? platform::GetLastNativeError() : 0;
+            } while (platform::ClassifyNativeError(code) == platform::NativeError::interrupted);
+            if (lock.owns_lock())
+                lock.unlock();
+
+            if (sent >= 0 && static_cast<std::size_t>(sent) == size)
+                return PacketSend::sent;
+
+            const auto kind = platform::ClassifyNativeError(code);
+            if (kind == platform::NativeError::would_block || kind == platform::NativeError::no_buffer_space) {
+                if (log_block)
+                    LOG_DEBUG("[quic] {} UDP send blocked: error={} ({}) bytes={}",
+                              role, code, platform::DescribeNativeError(code), size);
+                return PacketSend::blocked;
+            }
+            if (kind == platform::NativeError::message_too_large) {
+                // Retrying the same oversized packet cannot work. Let ngtcp2
+                // recover its frames or fall back from a failed MTU probe.
+                LOG_DEBUG("[quic] {} UDP packet dropped: error={} ({}) bytes={}",
+                          role, code, platform::DescribeNativeError(code), size);
+                return PacketSend::dropped;
+            }
+            if (error) {
+                *error = std::string("QUIC ") + role + " UDP send failed: " +
+                    (sent < 0 ? std::to_string(code) + " (" + platform::DescribeNativeError(code) + ")" : "short send") +
+                    " bytes=" + std::to_string(size);
+            }
+            return PacketSend::failed;
+        }
+
         static DatagramResult send_datagram(ngtcp2_conn *conn, ngtcp2_path &path, UdpSocket &socket,
                                              const InetAddress &peer, const std::vector<uint8_t> &payload,
-                                             std::mutex *send_mutex = nullptr)
+                                             const StreamQueue &queue, std::mutex *send_mutex = nullptr)
         {
             const auto *remote = ngtcp2_conn_get_remote_transport_params2(conn);
             if (!remote || !remote->max_datagram_frame_size)
@@ -209,6 +264,8 @@ namespace yuan::net::quic
             if (payload.size() > kMaxDatagramPayload ||
                 payload.size() + 1 + (payload.size() < 64 ? 1 : 2) > remote->max_datagram_frame_size)
                 return DatagramResult::too_large;
+            if (queue.pending_packet)
+                return DatagramResult::blocked;
 
             std::array<uint8_t, 4096> output{};
             ngtcp2_pkt_info info{};
@@ -227,16 +284,13 @@ namespace yuan::net::quic
             if (written == 0)
                 return DatagramResult::blocked;
 
-            int sent;
-            if (send_mutex) {
-                std::lock_guard lock(*send_mutex);
-                sent = socket.send_to(peer, output.data(), static_cast<std::size_t>(written));
-            } else {
-                sent = socket.send_to(peer, output.data(), static_cast<std::size_t>(written));
-            }
-            if (sent != written)
-                return DatagramResult::failed;
+            const auto status = send_packet(socket, peer, output.data(), static_cast<std::size_t>(written),
+                                            "DATAGRAM", nullptr, send_mutex);
             ngtcp2_conn_update_pkt_tx_time(conn, now);
+            if (status == PacketSend::failed)
+                return DatagramResult::failed;
+            if (status != PacketSend::sent)
+                return DatagramResult::blocked;
             return accepted ? DatagramResult::sent : DatagramResult::blocked;
         }
 
@@ -257,32 +311,50 @@ namespace yuan::net::quic
                                               bool idle_when_empty, const char *role, std::string *error,
                                               std::mutex *send_mutex = nullptr)
         {
-            std::array<uint8_t, 4096> output{};
             const auto timestamp = now_ns();
-            if (ngtcp2_conn_get_expiry2(conn) <= timestamp && ngtcp2_conn_handle_expiry(conn, timestamp) != 0) {
-                if (error)
-                    *error = "QUIC connection expired";
-                return PollResult::failed;
+            if (ngtcp2_conn_get_expiry2(conn) <= timestamp) {
+                const int expiry = ngtcp2_conn_handle_expiry(conn, timestamp);
+                if (expiry != 0) {
+                    if (error)
+                        *error = std::string("QUIC connection expired: ") + ngtcp2_strerror(expiry);
+                    return PollResult::failed;
+                }
             }
+            if (auto &pending = queue.pending_packet; pending) {
+                const auto status = send_packet(socket, pending->destination, pending->bytes.data(),
+                                                pending->bytes.size(), role, error, send_mutex, false);
+                if (status == PacketSend::blocked)
+                    return PollResult::idle;
+                if (status == PacketSend::sent)
+                    packet = std::move(pending->bytes);
+                pending.reset();
+                if (status == PacketSend::failed)
+                    return PollResult::failed;
+                ngtcp2_conn_update_pkt_tx_time(conn, timestamp);
+                return status == PacketSend::sent ? PollResult::received : PollResult::idle;
+            }
+
+            std::array<uint8_t, 4096> output{};
             const auto written = queue.write_packet(conn, path, output.data(), output.size(), timestamp);
             if (written < 0) {
                 if (error)
-                    *error = std::string("ngtcp2 ") + role + " write packet failed";
+                    *error = std::string("ngtcp2 ") + role + " write packet failed: " +
+                        ngtcp2_strerror(static_cast<int>(written));
                 return PollResult::failed;
             }
             if (written > 0) {
-                int sent = 0;
-                if (send_mutex) {
-                    std::lock_guard lock(*send_mutex);
-                    sent = socket.send_to(peer, output.data(), static_cast<std::size_t>(written));
-                } else {
-                    sent = socket.send_to(peer, output.data(), static_cast<std::size_t>(written));
-                }
-                if (sent != written) {
-                    if (error)
-                        *error = std::string("QUIC ") + role + " response send failed";
+                const auto status = send_packet(socket, peer, output.data(), static_cast<std::size_t>(written),
+                                                role, error, send_mutex);
+                if (status == PacketSend::failed)
                     return PollResult::failed;
+                if (status == PacketSend::blocked) {
+                    queue.pending_packet.emplace(StreamQueue::PendingPacket{
+                        peer, {output.begin(), output.begin() + written}});
+                    return PollResult::idle;
                 }
+                ngtcp2_conn_update_pkt_tx_time(conn, timestamp);
+                if (status == PacketSend::dropped)
+                    return PollResult::idle;
                 packet.assign(output.begin(), output.begin() + written);
                 return PollResult::received;
             }
