@@ -119,13 +119,11 @@ namespace yuan::net::quic
         }
         yuan::net::UdpDatagram datagram;
         const int received = socket_->receive(datagram, 64 * 1024);
-        if (received < 0 && conn_)
+        if (received <= 0 && conn_)
             return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, outbox_, packet,
                                                   true, "server", error);
-        if (received < 0)
+        if (received <= 0)
             return PollResult::idle;
-        if (received == 0)
-            return PollResult::closed;
         if (!conn_ && !create_connection(datagram, error))
             return PollResult::failed;
 
@@ -287,10 +285,9 @@ namespace yuan::net::quic
         return 0;
     }
 
-    int SingleServer::handshake_done(ngtcp2_conn *, void *user_data)
+    int SingleServer::handshake_done(ngtcp2_conn *, void *)
     {
         QuicUtils::log("server_handshake_completed");
-        static_cast<SingleServer *>(user_data)->handshake_seen_ = true;
         return 0;
     }
 
@@ -348,8 +345,12 @@ namespace yuan::net::quic
         conn_ref_.get_conn = &SingleServer::get_conn;
         conn_ref_.user_data = this;
         ssl_ = SSL_new(ssl_ctx_);
-        if (ssl_)
-            SSL_set_accept_state(ssl_);
+        if (!ssl_) {
+            if (error)
+                *error = "QUIC server TLS session creation failed";
+            return false;
+        }
+        SSL_set_accept_state(ssl_);
         SSL_set_app_data(ssl_, &conn_ref_);
         if (ngtcp2_crypto_ossl_ctx_new(&crypto_ctx_, ssl_) != 0 ||
             ngtcp2_crypto_ossl_configure_server_session(ssl_) != 0) {
@@ -499,8 +500,7 @@ namespace yuan::net::quic
 
     bool MultiServerConnection::closed() const noexcept
     {
-        std::lock_guard lock(mutex_);
-        return closed_;
+        return closed_.load();
     }
 
     uint64_t MultiServerConnection::connection_id() const noexcept
@@ -661,7 +661,6 @@ namespace yuan::net::quic
     {
         auto *self = static_cast<MultiServerConnection *>(user_data);
         QuicUtils::log("endpoint_handshake_completed", "id=" + std::to_string(self->id_));
-        self->handshake_seen_ = true;
         return 0;
     }
 
@@ -841,7 +840,7 @@ namespace yuan::net::quic
             if (received < 0)
                 break;
             if (received == 0)
-                return PollResult::closed;
+                continue; // UDP has no EOF; keep servicing other connections.
             any_received = true;
 
             std::string conn_error;

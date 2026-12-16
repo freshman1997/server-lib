@@ -2,7 +2,9 @@
 
 #include "buffer/buffer_chain.h"
 #include <ngtcp2/ngtcp2.h>
+#include <algorithm>
 #include <deque>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -30,26 +32,33 @@ namespace yuan::net::quic
         size_t write_capacity(int64_t id) const noexcept
         {
             constexpr size_t per_stream = 8 * 1024 * 1024;
-            const size_t available = 32 * 1024 * 1024 - retained_;
+            constexpr size_t total_capacity = 32 * 1024 * 1024;
+            if (retained_ >= total_capacity)
+                return 0;
+            const size_t available = total_capacity - retained_;
             const auto it = streams_.find(id);
             if (it == streams_.end())
                 return std::min(per_stream, available);
             const auto &stream = it->second;
             if (stream.fin || stream.pending.size() + stream.in_flight.size() >= 4096)
                 return 0;
+            if (stream.retained() >= per_stream)
+                return 0;
             return std::min(per_stream - stream.retained(), available);
         }
 
         bool enqueue(int64_t id, const std::vector<uint8_t> &bytes, bool fin, std::string *error)
         {
-            auto &stream = streams_[id];
-            if (stream.fin || bytes.size() > write_capacity(id)) {
+            const auto it = streams_.find(id);
+            const bool closed = it != streams_.end() && it->second.fin;
+            if (closed || bytes.size() > write_capacity(id)) {
                 if (error)
-                    *error = stream.fin ? "QUIC write side closed" : "QUIC send queue full";
+                    *error = closed ? "QUIC write side closed" : "QUIC send queue full";
                 return false;
             }
             if (bytes.empty() && !fin)
                 return true;
+            auto &stream = streams_[id];
             if (!bytes.empty()) {
                 stream.pending.push_back(std::make_unique<buffer::ByteBuffer>(bytes.data(), bytes.size()));
                 retained_ += bytes.size();

@@ -1,6 +1,10 @@
 #include "quic_transport.h"
 #include "net/socket/udp_socket.h"
 
+// Setup and verification must both run in Release builds.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <chrono>
 #include <thread>
@@ -14,6 +18,8 @@ int main() {
     options.port = 0;
     options.local_port = 0;
     options.verify_peer = false;
+    options.p2p_mode = true;
+    options.alpn = "p2pdev/2";
 
     auto transport = yuan::net::quic::make_transport();
     std::string error;
@@ -21,8 +27,8 @@ int main() {
     assert(server);
     yuan::net::quic::ServerOptions server_options;
     server_options.port = 0;
-    server_options.certificate_file = "E:/test/server-lib/third_party/openssl-3.5.6/demos/guide/servercert.pem";
-    server_options.private_key_file = "E:/test/server-lib/third_party/openssl-3.5.6/demos/guide/serverkey.pem";
+    server_options.p2p_mode = true;
+    server_options.alpn = options.alpn;
     assert(server->configure(server_options, &error));
     assert(server->listen(&error));
 
@@ -31,7 +37,6 @@ int main() {
     assert(transport->configure(options, &error));
     assert(transport->connect(&error));
 
-    yuan::net::UdpDatagram datagram;
     bool received = false;
     for (int attempt = 0; attempt < 500; ++attempt) {
         std::vector<uint8_t> packet;
@@ -60,7 +65,6 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     assert(stream_received);
-    (void)datagram;
     transport->close();
     return 0;
 }

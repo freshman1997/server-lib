@@ -77,7 +77,7 @@ namespace yuan::net::quic
 #else
         if (error)
             *error = "ngtcp2 library or OpenSSL QUIC backend is not linkable";
-        QuicUtils::log("backend_unavailable", *error);
+        QuicUtils::log("backend_unavailable", error ? *error : "");
         phase_ = ConnectionPhase::failed;
         state_ = State::failed;
         return false;
@@ -105,7 +105,6 @@ namespace yuan::net::quic
                 *error = "QUIC bidirectional stream open failed";
             return false;
         }
-        stream_id_ = id;
         stream_id = static_cast<uint64_t>(id);
         return true;
 #else
@@ -217,14 +216,13 @@ namespace yuan::net::quic
         // undecodable and surfaces as ngtcp2 ERR_CRYPTO under long-flow load.
         const int received = options_.external_receive ? -1 : socket_->receive(datagram, 64 * 1024);
 #if YUAN_QUIC_BACKEND_READY
-        if (received < 0 && conn_)
+        // Empty UDP datagrams are not an end-of-stream signal.
+        if (received <= 0 && conn_)
             return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, outbox_, packet,
                                                   true, "client", error);
 #endif
-        if (received < 0)
+        if (received <= 0)
             return PollResult::idle;
-        if (received == 0)
-            return PollResult::closed;
         return process_datagram(datagram, packet, error);
     }
 
@@ -475,6 +473,7 @@ namespace yuan::net::quic
         state_ = State::disabled;
         phase_ = ConnectionPhase::idle;
         tls_ready_ = false;
+        manual_receive_credit_ = false;
 #if YUAN_QUIC_HAS_OPENSSL_BACKEND
         if (conn_)
             ngtcp2_conn_del(conn_);

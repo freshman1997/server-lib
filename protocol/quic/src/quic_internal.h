@@ -5,6 +5,7 @@
 #include "logger.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <functional>
@@ -440,7 +441,6 @@ namespace yuan::net::quic
         ngtcp2_crypto_ossl_ctx *crypto_ctx_ = nullptr;
         ngtcp2_conn *conn_ = nullptr;
         ngtcp2_crypto_conn_ref conn_ref_{};
-        int64_t stream_id_ = -1;
         friend class QuicUtils;
 #if YUAN_QUIC_BACKEND_READY
         StreamQueue outbox_;
@@ -495,7 +495,6 @@ namespace yuan::net::quic
         friend class QuicUtils;
         StreamQueue outbox_;
         StreamInbox inbox_;
-        bool handshake_seen_ = false;
     };
 
     class MultiServerConnection final : public ServerConnection
@@ -543,7 +542,9 @@ namespace yuan::net::quic
         uint16_t local_port_ = 0;
         CidRegisterFn register_cid_;
         mutable std::mutex mutex_;
-        bool closed_ = false;
+        // Endpoint lookups hold map_mutex_; CID callbacks take it under mutex_.
+        // Publish closure without requiring the reverse lock order.
+        std::atomic<bool> closed_{false};
         bool manual_receive_credit_ = false;
         bool datagrams_enabled_ = false;
         sockaddr_in local_addr_{};
@@ -557,7 +558,6 @@ namespace yuan::net::quic
         friend class QuicUtils;
         StreamQueue outbox_;
         StreamInbox inbox_;
-        bool handshake_seen_ = false;
     };
 
     class MultiServerEndpoint final : public ServerEndpoint
