@@ -252,6 +252,11 @@ namespace yuan::net::quic
             ngtcp2_pkt_info pi{};
             const int read_rv = ngtcp2_conn_read_pkt(conn_, &path, &pi, datagram.payload.data(),
                                                      datagram.payload.size(), QuicUtils::now_ns());
+            if (read_rv == NGTCP2_ERR_DRAINING) {
+                if (error)
+                    *error = "QUIC peer closed the connection";
+                return PollResult::closed;
+            }
             if (read_rv != 0) {
                 if (error) {
                     *error = std::string("ngtcp2 client read packet failed: ") + ngtcp2_strerror(read_rv);
@@ -477,6 +482,13 @@ namespace yuan::net::quic
     bool ClientTransport::tls_session_ready() const noexcept
     {
         return tls_ready_;
+    }
+
+    void ClientTransport::notify_shutdown() noexcept
+    {
+#if YUAN_QUIC_BACKEND_READY
+        QuicUtils::notify_shutdown(conn_, socket_, remote_address_);
+#endif
     }
 
     void ClientTransport::close() noexcept

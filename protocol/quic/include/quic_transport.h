@@ -63,6 +63,8 @@ inline constexpr std::size_t kMaxDatagramPayload = 1100;
 class DatagramTransport {
 public:
     virtual ~DatagramTransport() = default;
+    // Best-effort notification before an intentional local shutdown.
+    virtual void notify_shutdown() noexcept {}
     // No send queue. A blocked datagram is never transmitted later by the backend.
     virtual DatagramResult send_datagram(const std::vector<uint8_t> &) { return DatagramResult::unsupported; }
     virtual std::vector<std::vector<uint8_t>> take_received_datagrams() { return {}; }

@@ -467,6 +467,10 @@ namespace yuan::net::quic
         ngtcp2_pkt_info pi{};
         const int rv = ngtcp2_conn_read_pkt(conn_, &path_, &pi, datagram.payload.data(), datagram.payload.size(),
                                             QuicUtils::now_ns());
+        if (rv == NGTCP2_ERR_DRAINING) {
+            closed_by_peer_ = true;
+            return PollResult::closed;
+        }
         if (rv != 0) {
             if (error) {
                 *error = std::string("ngtcp2 server read packet failed: ") + ngtcp2_strerror(rv);
@@ -513,6 +517,11 @@ namespace yuan::net::quic
     {
         packet.clear();
         std::lock_guard lock(mutex_);
+        if (closed_by_peer_) {
+            if (error)
+                *error = "QUIC peer closed the connection";
+            return PollResult::closed;
+        }
         if (closed_ || !conn_ || !socket_)
             return PollResult::closed;
         return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, outbox_, packet,
@@ -624,6 +633,13 @@ namespace yuan::net::quic
     {
         std::lock_guard lock(mutex_);
         StreamInbox::release_credit(conn_, id, size);
+    }
+
+    void MultiServerConnection::notify_shutdown() noexcept
+    {
+        std::lock_guard lock(mutex_);
+        if (!closed_)
+            QuicUtils::notify_shutdown(conn_, socket_, remote_address_, send_mutex_);
     }
 
     void MultiServerConnection::close() noexcept
@@ -819,7 +835,7 @@ namespace yuan::net::quic
         if (!conn)
             return PollResult::idle;
         const auto result = conn->handle_datagram(datagram, error);
-        if (result == PollResult::failed)
+        if (result == PollResult::failed || result == PollResult::closed)
             conn->close();
         return result;
     }

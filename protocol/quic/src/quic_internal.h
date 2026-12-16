@@ -213,6 +213,27 @@ namespace yuan::net::quic
 
         enum class PacketSend { sent, blocked, dropped, failed };
 
+        static void notify_shutdown(ngtcp2_conn *conn, UdpSocket *socket, const InetAddress &peer,
+                                    std::mutex *send_mutex = nullptr) noexcept
+        {
+            if (!conn || !socket || !ngtcp2_conn_get_handshake_completed2(conn) ||
+                ngtcp2_conn_in_closing_period2(conn) || ngtcp2_conn_in_draining_period2(conn))
+                return;
+
+            ngtcp2_ccerr reason;
+            ngtcp2_ccerr_default(&reason);
+            ngtcp2_ccerr_set_application_error(&reason, 0, nullptr, 0);
+            std::array<uint8_t, 1500> packet{};
+            const auto written = ngtcp2_conn_write_connection_close(conn, nullptr, nullptr, packet.data(),
+                                                                      packet.size(), &reason, now_ns());
+            if (written <= 0)
+                return;
+            std::unique_lock<std::mutex> lock;
+            if (send_mutex)
+                lock = std::unique_lock(*send_mutex);
+            socket->send_to(peer, packet.data(), static_cast<std::size_t>(written));
+        }
+
         static PacketSend send_packet(UdpSocket &socket, const InetAddress &peer, const uint8_t *data,
                                       std::size_t size, const char *role, std::string *error,
                                       std::mutex *send_mutex = nullptr, bool log_block = true)
@@ -367,6 +388,7 @@ namespace yuan::net::quic
     {
     public:
         ~ClientTransport() override;
+        void notify_shutdown() noexcept override;
         DatagramResult send_datagram(const std::vector<uint8_t> &payload) override;
         std::vector<std::vector<uint8_t>> take_received_datagrams() override;
         std::size_t write_capacity(uint64_t id) const noexcept override;
@@ -494,6 +516,7 @@ namespace yuan::net::quic
         MultiServerConnection(uint64_t id, yuan::net::UdpSocket *socket, std::mutex *send_mutex, SSL_CTX *ssl_ctx,
                               uint16_t local_port, CidRegisterFn register_cid);
         ~MultiServerConnection() override;
+        void notify_shutdown() noexcept override;
         DatagramResult send_datagram(const std::vector<uint8_t> &payload) override;
         std::vector<std::vector<uint8_t>> take_received_datagrams() override;
         std::size_t write_capacity(uint64_t id) const noexcept override;
@@ -534,6 +557,7 @@ namespace yuan::net::quic
         // Endpoint lookups hold map_mutex_; CID callbacks take it under mutex_.
         // Publish closure without requiring the reverse lock order.
         std::atomic<bool> closed_{false};
+        bool closed_by_peer_ = false;
         bool manual_receive_credit_ = false;
         bool datagrams_enabled_ = false;
         sockaddr_in local_addr_{};
