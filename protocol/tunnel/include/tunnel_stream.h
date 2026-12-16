@@ -74,6 +74,7 @@ public:
     bool push_bytes(const uint8_t *data, std::size_t size, TunnelError *error = nullptr);
     bool push_bytes(const std::vector<uint8_t> &data, TunnelError *error = nullptr);
     bool has_frame() const noexcept { return !frames_.empty(); }
+    std::size_t buffered_bytes() const noexcept { return decoder_.buffered_bytes(); }
     void reset();
 
     bool read_frame(Frame &frame, TunnelError *error = nullptr) override;

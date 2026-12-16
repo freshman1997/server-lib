@@ -1,7 +1,64 @@
 #include "quic_internal.h"
+#if YUAN_QUIC_BACKEND_READY
+#include "p2p_tls_credentials.h"
+#endif
 
 namespace yuan::net::quic
 {
+
+#if YUAN_QUIC_BACKEND_READY
+    namespace
+    {
+        bool valid_credentials(const ServerOptions &options)
+        {
+            if (options.certificate_file.empty() && options.private_key_file.empty())
+                return options.p2p_mode;
+            return !options.certificate_file.empty() && !options.private_key_file.empty();
+        }
+
+        bool use_credentials(SSL_CTX *context, const ServerOptions &options)
+        {
+            if (options.certificate_file.empty())
+                return options.p2p_mode && use_ephemeral_p2p_certificate(context);
+            return SSL_CTX_use_certificate_file(context, options.certificate_file.c_str(), SSL_FILETYPE_PEM) == 1 &&
+                   SSL_CTX_use_PrivateKey_file(context, options.private_key_file.c_str(), SSL_FILETYPE_PEM) == 1 &&
+                   SSL_CTX_check_private_key(context) == 1;
+        }
+
+        // OpenSSL skips the selection callback if ClientHello omits ALPN.
+        int require_alpn(SSL *ssl, int *alert, void *)
+        {
+            const unsigned char *extension = nullptr;
+            size_t size = 0;
+            if (SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_application_layer_protocol_negotiation,
+                                          &extension, &size) == 1 && size > 2)
+                return SSL_CLIENT_HELLO_SUCCESS;
+            *alert = SSL_AD_NO_APPLICATION_PROTOCOL;
+            return SSL_CLIENT_HELLO_ERROR;
+        }
+
+        int select_alpn(SSL *, const unsigned char **out, unsigned char *out_len,
+                        const unsigned char *input, unsigned int input_len, void *arg)
+        {
+            const auto *expected = static_cast<const std::string *>(arg);
+            const unsigned char *cursor = input;
+            const unsigned char *end = input + input_len;
+            while (cursor < end) {
+                const unsigned int length = *cursor++;
+                if (!length || length > end - cursor)
+                    break;
+                if (expected && length == expected->size() &&
+                    std::memcmp(cursor, expected->data(), length) == 0) {
+                    *out = cursor;
+                    *out_len = static_cast<unsigned char>(length);
+                    return SSL_TLSEXT_ERR_OK;
+                }
+                cursor += length;
+            }
+            return SSL_TLSEXT_ERR_ALERT_FATAL;
+        }
+    }
+#endif
 
 #if YUAN_QUIC_BACKEND_READY
     SingleServer::~SingleServer()
@@ -12,7 +69,12 @@ namespace yuan::net::quic
     bool SingleServer::configure(const ServerOptions &options, std::string *error)
     {
         close();
-        if (options.certificate_file.empty() || options.private_key_file.empty()) {
+        if (options.alpn.empty() || options.alpn.size() > 255 || (options.p2p_mode && options.alpn != "p2pdev/2")) {
+            if (error)
+                *error = "P2P QUIC requires ALPN p2pdev/2";
+            return false;
+        }
+        if (!valid_credentials(options)) {
             if (error)
                 *error = "QUIC server certificate and private key are required";
             return false;
@@ -34,14 +96,15 @@ namespace yuan::net::quic
         OPENSSL_init_ssl(0, nullptr);
         ssl_ctx_ = SSL_CTX_new(TLS_server_method());
         if (!ssl_ctx_ || SSL_CTX_set_min_proto_version(ssl_ctx_, TLS1_3_VERSION) != 1 ||
-            SSL_CTX_use_certificate_file(ssl_ctx_, options_.certificate_file.c_str(), SSL_FILETYPE_PEM) != 1 ||
-            SSL_CTX_use_PrivateKey_file(ssl_ctx_, options_.private_key_file.c_str(), SSL_FILETYPE_PEM) != 1 ||
-            SSL_CTX_check_private_key(ssl_ctx_) != 1) {
+            !use_credentials(ssl_ctx_, options_)) {
             if (error)
                 *error = "QUIC server TLS certificate initialization failed";
             close();
             return false;
         }
+        SSL_CTX_set_alpn_select_cb(ssl_ctx_, &select_alpn, &options_.alpn);
+        if (options_.p2p_mode)
+            SSL_CTX_set_client_hello_cb(ssl_ctx_, require_alpn, nullptr);
         QuicUtils::log("server_listening", "local_port=" + std::to_string(local_port_));
         return true;
     }
@@ -56,6 +119,9 @@ namespace yuan::net::quic
         }
         yuan::net::UdpDatagram datagram;
         const int received = socket_->receive(datagram, 64 * 1024);
+        if (received < 0 && conn_)
+            return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, outbox_, packet,
+                                                  true, "server", error);
         if (received < 0)
             return PollResult::idle;
         if (received == 0)
@@ -74,12 +140,28 @@ namespace yuan::net::quic
         if (rv != 0) {
             if (error) {
                 *error = std::string("ngtcp2 server read packet failed: ") + ngtcp2_strerror(rv);
+                const int tls_error = ngtcp2_conn_get_tls_error2(conn_);
+                if (tls_error)
+                    *error += " tls=" + std::to_string(tls_error);
+                if (const auto openssl_error = ERR_get_error()) {
+                    char detail[256]{};
+                    ERR_error_string_n(openssl_error, detail, sizeof(detail));
+                    *error += " openssl=" + std::string(detail);
+                }
+                *error += " bytes=" + std::to_string(datagram.payload.size());
+                *error += " first=" + std::to_string(datagram.payload.front());
+                ngtcp2_pkt_hd header{};
+                const auto header_size = ngtcp2_pkt_decode_hd_long(
+                    &header, datagram.payload.data(), datagram.payload.size());
+                if (header_size >= 0)
+                    *error += " long_type=" + std::to_string(static_cast<unsigned>(header.type)) +
+                        " dcid_len=" + std::to_string(header.dcid.datalen) +
+                        " scid_len=" + std::to_string(header.scid.datalen);
             }
             QuicUtils::log("server_read_failed", error ? *error : "");
             return PollResult::failed;
         }
-        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, datagram.peer, pending_stream_id_,
-                                              pending_write_, packet, true, "server", error);
+        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, datagram.peer, outbox_, packet, true, "server", error);
     }
 
     bool SingleServer::handshake_completed() const noexcept
@@ -94,10 +176,34 @@ namespace yuan::net::quic
                 *error = "QUIC handshake is not complete";
             return false;
         }
-        pending_stream_id_ = stream_id;
-        pending_write_ = data;
-        return QuicUtils::write_stream_packet(conn_, &path_, *socket_, remote_address_, pending_stream_id_,
-                                              pending_write_, error);
+        return QuicUtils::send(conn_, &path_, *socket_, remote_address_, outbox_, stream_id, data, false, error);
+    }
+
+    bool SingleServer::half_close_stream(int64_t stream_id, std::string *error)
+    {
+        if (!conn_ || !handshake_completed()) {
+            if (error)
+                *error = "QUIC handshake is not complete";
+            return false;
+        }
+        return QuicUtils::send(conn_, &path_, *socket_, remote_address_, outbox_, stream_id, {}, true, error);
+    }
+
+    bool SingleServer::reset_stream(int64_t stream_id, uint64_t app_error_code,
+                                    std::string *error)
+    {
+        if (!conn_ || !handshake_completed()) {
+            if (error)
+                *error = "QUIC handshake is not complete";
+            return false;
+        }
+        if (ngtcp2_conn_shutdown_stream(conn_, 0, stream_id, app_error_code) != 0) {
+            if (error)
+                *error = "QUIC stream reset failed";
+            return false;
+        }
+        outbox_.cancel(stream_id);
+        return true;
     }
 
     bool SingleServer::has_received_stream_data() const noexcept
@@ -118,8 +224,22 @@ namespace yuan::net::quic
     }
     std::vector<StreamData> SingleServer::take_received_streams()
     {
-        return inbox_.take_all();
+        return inbox_.consume(conn_);
     }
+    DatagramResult SingleServer::send_datagram(const std::vector<uint8_t> &payload)
+    {
+        if (!options_.enable_datagrams)
+            return DatagramResult::unsupported;
+        if (!socket_ || !handshake_completed())
+            return DatagramResult::failed;
+        return QuicUtils::send_datagram(conn_, path_, *socket_, remote_address_, payload);
+    }
+
+    std::vector<std::vector<uint8_t>> SingleServer::take_received_datagrams()
+    {
+        return inbox_.take_datagrams();
+    }
+
     uint16_t SingleServer::local_port() const noexcept
     {
         return local_port_;
@@ -137,8 +257,10 @@ namespace yuan::net::quic
         if (crypto_ctx_)
             ngtcp2_crypto_ossl_ctx_del(crypto_ctx_);
         crypto_ctx_ = nullptr;
-        if (ssl_)
+        if (ssl_) {
+            SSL_set_app_data(ssl_, nullptr);
             SSL_free(ssl_);
+        }
         ssl_ = nullptr;
         if (ssl_ctx_)
             SSL_CTX_free(ssl_ctx_);
@@ -147,6 +269,7 @@ namespace yuan::net::quic
             socket_->close();
         socket_.reset();
         inbox_.clear_all();
+        outbox_ = {};
         local_port_ = 0;
     }
 
@@ -155,12 +278,12 @@ namespace yuan::net::quic
         return ref ? static_cast<SingleServer *>(ref->user_data)->conn_ : nullptr;
     }
 
-    int SingleServer::recv_stream(ngtcp2_conn *, uint32_t, int64_t stream_id, uint64_t, const uint8_t *data, size_t len,
+    int SingleServer::recv_stream(ngtcp2_conn *, uint32_t flags, int64_t stream_id, uint64_t offset, const uint8_t *data, size_t len,
                                   void *user_data, void *)
     {
         auto *self = static_cast<SingleServer *>(user_data);
         QuicUtils::log("server_stream_received", "bytes=" + std::to_string(len));
-        self->inbox_.push(stream_id, data, len);
+        self->inbox_.push(stream_id, offset, data, len, flags & NGTCP2_STREAM_DATA_FLAG_FIN);
         return 0;
     }
 
@@ -181,7 +304,7 @@ namespace yuan::net::quic
         }
         sockaddr_in remote =
             QuicUtils::make_ipv4_addr(datagram.peer.get_ip(), static_cast<uint16_t>(datagram.peer.get_port()));
-        local_addr_ = QuicUtils::make_loopback_addr(local_port_);
+        local_addr_ = QuicUtils::make_ipv4_addr(socket_->local_address().get_ip(), local_port_);
         ngtcp2_path path = QuicUtils::make_path(local_addr_, remote);
 
         ngtcp2_cid server_scid{};
@@ -190,8 +313,10 @@ namespace yuan::net::quic
 
         ngtcp2_settings settings{};
         ngtcp2_settings_default(&settings);
-        settings.initial_ts = 0;
+        settings.initial_ts = QuicUtils::now_ns();
         ngtcp2_transport_params params = QuicUtils::default_transport_params();
+        if (options_.initial_peer_bidi_streams)
+            params.initial_max_streams_bidi = options_.initial_peer_bidi_streams;
         params.original_dcid = header.dcid;
         params.original_dcid_present = 1;
 
@@ -202,6 +327,8 @@ namespace yuan::net::quic
         callbacks.get_path_challenge_data2 = ngtcp2_crypto_get_path_challenge_data2_cb;
         callbacks.recv_crypto_data = ngtcp2_crypto_recv_crypto_data_cb;
         callbacks.recv_stream_data = &SingleServer::recv_stream;
+        QuicUtils::stream_callbacks<SingleServer>(callbacks);
+        QuicUtils::configure_datagrams<SingleServer>(options_.enable_datagrams, params, callbacks);
         callbacks.handshake_completed = &SingleServer::handshake_done;
         callbacks.encrypt = ngtcp2_crypto_encrypt_cb;
         callbacks.decrypt = ngtcp2_crypto_decrypt_cb;
@@ -250,11 +377,12 @@ namespace yuan::net::quic
     }
 
     bool MultiServerConnection::initialize(const ngtcp2_pkt_hd &initial_header, const yuan::net::InetAddress &peer,
-                                           ngtcp2_cid &server_scid_out, std::string *error)
+                                           ngtcp2_cid &server_scid_out, const ServerOptions &options, std::string *error)
     {
         std::lock_guard lock(mutex_);
+        datagrams_enabled_ = options.enable_datagrams;
         remote_address_ = peer;
-        local_addr_ = QuicUtils::make_loopback_addr(local_port_);
+        local_addr_ = QuicUtils::make_ipv4_addr(socket_->local_address().get_ip(), local_port_);
         remote_addr_ = QuicUtils::make_ipv4_addr(peer.get_ip(), static_cast<uint16_t>(peer.get_port()));
         path_ = QuicUtils::make_path(local_addr_, remote_addr_, this);
 
@@ -264,9 +392,15 @@ namespace yuan::net::quic
 
         ngtcp2_settings settings{};
         ngtcp2_settings_default(&settings);
-        settings.initial_ts = 0;
+        settings.initial_ts = QuicUtils::now_ns();
         ngtcp2_transport_params params = QuicUtils::default_transport_params();
         params.original_dcid = initial_header.dcid;
+        if (options.p2p_mode) {
+            params.initial_max_streams_bidi = 1024;
+            params.max_idle_timeout = QuicUtils::p2p_idle_timeout;
+        }
+        if (options.initial_peer_bidi_streams)
+            params.initial_max_streams_bidi = options.initial_peer_bidi_streams;
         params.original_dcid_present = 1;
 
         ngtcp2_callbacks callbacks{};
@@ -276,6 +410,8 @@ namespace yuan::net::quic
         callbacks.get_path_challenge_data2 = ngtcp2_crypto_get_path_challenge_data2_cb;
         callbacks.recv_crypto_data = ngtcp2_crypto_recv_crypto_data_cb;
         callbacks.recv_stream_data = &MultiServerConnection::recv_stream;
+        QuicUtils::stream_callbacks<MultiServerConnection>(callbacks);
+        QuicUtils::configure_datagrams<MultiServerConnection>(datagrams_enabled_, params, callbacks);
         callbacks.handshake_completed = &MultiServerConnection::handshake_done;
         callbacks.encrypt = ngtcp2_crypto_encrypt_cb;
         callbacks.decrypt = ngtcp2_crypto_decrypt_cb;
@@ -309,6 +445,8 @@ namespace yuan::net::quic
             return false;
         }
         ngtcp2_conn_set_tls_native_handle(conn_, crypto_ctx_);
+        if (options.p2p_mode)
+            ngtcp2_conn_set_keep_alive_timeout(conn_, QuicUtils::p2p_keep_alive);
         QuicUtils::log("endpoint_connection_created", "id=" + std::to_string(id_));
         return true;
     }
@@ -330,13 +468,33 @@ namespace yuan::net::quic
         if (rv != 0) {
             if (error) {
                 *error = std::string("ngtcp2 server read packet failed: ") + ngtcp2_strerror(rv);
+                const int tls_error = ngtcp2_conn_get_tls_error2(conn_);
+                if (tls_error)
+                    *error += " tls=" + std::to_string(tls_error);
+                if (const auto openssl_error = ERR_get_error()) {
+                    char detail[256]{};
+                    ERR_error_string_n(openssl_error, detail, sizeof(detail));
+                    *error += " openssl=" + std::string(detail);
+                }
+                *error += " bytes=" + std::to_string(datagram.payload.size());
+                *error += " first=" + std::to_string(datagram.payload.front());
+                ngtcp2_pkt_hd header{};
+                const auto header_size = ngtcp2_pkt_decode_hd_long(
+                    &header, datagram.payload.data(), datagram.payload.size());
+                if (header_size >= 0)
+                    *error += " long_type=" + std::to_string(static_cast<unsigned>(header.type)) +
+                        " dcid_len=" + std::to_string(header.dcid.datalen) +
+                        " scid_len=" + std::to_string(header.scid.datalen);
             }
-            QuicUtils::log("endpoint_read_failed", "id=" + std::to_string(id_) + " err=" + (error ? *error : ""));
+            if (error && ngtcp2_conn_get_tls_alert2(conn_) == SSL_AD_NO_APPLICATION_PROTOCOL)
+                *error = "QUIC TLS ALPN mismatch";
+            QuicUtils::log("endpoint_read_failed", "id=" + std::to_string(id_) + " err=" + (error ? *error : "") +
+                " bytes=" + std::to_string(datagram.payload.size()));
             return PollResult::failed;
         }
         std::vector<uint8_t> packet;
-        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, datagram.peer, pending_stream_id_,
-                                              pending_write_, packet, true, "server", error, send_mutex_);
+        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, datagram.peer, outbox_, packet,
+                                              true, "server", error, send_mutex_);
     }
 
     bool MultiServerConnection::closed() const noexcept
@@ -356,14 +514,41 @@ namespace yuan::net::quic
         std::lock_guard lock(mutex_);
         if (closed_ || !conn_ || !socket_)
             return PollResult::closed;
-        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, pending_stream_id_,
-                                              pending_write_, packet, true, "server", error, send_mutex_);
+        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, outbox_, packet,
+                                              true, "server", error, send_mutex_);
+    }
+
+    bool MultiServerConnection::channel_binding(std::string_view protocol, ChannelBinding &out) const
+    {
+        std::lock_guard lock(mutex_);
+        return !closed_ && conn_ && ngtcp2_conn_get_handshake_completed2(conn_) &&
+               QuicUtils::channel_binding(ssl_, protocol, out);
     }
 
     bool MultiServerConnection::handshake_completed() const noexcept
     {
         std::lock_guard lock(mutex_);
         return !closed_ && conn_ && ngtcp2_conn_get_handshake_completed2(conn_) != 0;
+    }
+
+    bool MultiServerConnection::open_stream(uint64_t &stream_id, std::string *error)
+    {
+        std::lock_guard lock(mutex_);
+        int64_t id = -1;
+        if (closed_ || !conn_ || !ngtcp2_conn_get_handshake_completed2(conn_) ||
+            ngtcp2_conn_open_bidi_stream(conn_, &id, nullptr) != 0) {
+            if (error)
+                *error = "QUIC server bidirectional stream open failed";
+            return false;
+        }
+        stream_id = static_cast<uint64_t>(id);
+        return true;
+    }
+
+    std::size_t MultiServerConnection::write_capacity(uint64_t id) const noexcept
+    {
+        std::lock_guard lock(mutex_);
+        return conn_ ? outbox_.write_capacity(id) : 0;
     }
 
     bool MultiServerConnection::write(int64_t stream_id, const std::vector<uint8_t> &data, std::string *error)
@@ -374,16 +559,70 @@ namespace yuan::net::quic
                 *error = "QUIC handshake is not complete";
             return false;
         }
-        pending_stream_id_ = stream_id;
-        pending_write_.insert(pending_write_.end(), data.begin(), data.end());
-        return QuicUtils::write_stream_packet(conn_, &path_, *socket_, remote_address_, pending_stream_id_,
-                                              pending_write_, error, send_mutex_);
+        return QuicUtils::send(conn_, &path_, *socket_, remote_address_, outbox_, stream_id, data, false, error, send_mutex_);
+    }
+
+    bool MultiServerConnection::half_close_stream(int64_t stream_id, std::string *error)
+    {
+        std::lock_guard lock(mutex_);
+        if (closed_ || !conn_ || !socket_ || ngtcp2_conn_get_handshake_completed2(conn_) == 0) {
+            if (error)
+                *error = "QUIC handshake is not complete";
+            return false;
+        }
+        return QuicUtils::send(conn_, &path_, *socket_, remote_address_, outbox_, stream_id, {}, true, error, send_mutex_);
+    }
+
+    bool MultiServerConnection::reset_stream(int64_t stream_id, uint64_t app_error_code,
+                                             std::string *error)
+    {
+        std::lock_guard lock(mutex_);
+        if (closed_ || !conn_ || !socket_ || ngtcp2_conn_get_handshake_completed2(conn_) == 0) {
+            if (error)
+                *error = "QUIC handshake is not complete";
+            return false;
+        }
+        if (ngtcp2_conn_shutdown_stream(conn_, 0, stream_id, app_error_code) != 0) {
+            if (error)
+                *error = "QUIC stream reset failed";
+            return false;
+        }
+        outbox_.cancel(stream_id);
+        return true;
     }
 
     std::vector<StreamData> MultiServerConnection::take_received_streams()
     {
         std::lock_guard lock(mutex_);
-        return inbox_.take_all();
+        return manual_receive_credit_ ? inbox_.take_all() : inbox_.consume(conn_);
+    }
+
+    DatagramResult MultiServerConnection::send_datagram(const std::vector<uint8_t> &payload)
+    {
+        std::lock_guard lock(mutex_);
+        if (!datagrams_enabled_)
+            return DatagramResult::unsupported;
+        if (closed_ || !conn_ || !socket_ || !ngtcp2_conn_get_handshake_completed2(conn_))
+            return DatagramResult::failed;
+        return QuicUtils::send_datagram(conn_, path_, *socket_, remote_address_, payload, send_mutex_);
+    }
+
+    std::vector<std::vector<uint8_t>> MultiServerConnection::take_received_datagrams()
+    {
+        std::lock_guard lock(mutex_);
+        return inbox_.take_datagrams();
+    }
+
+    void MultiServerConnection::set_manual_receive_credit()
+    {
+        std::lock_guard lock(mutex_);
+        manual_receive_credit_ = true;
+    }
+
+    void MultiServerConnection::release_receive_credit(uint64_t id, std::size_t size)
+    {
+        std::lock_guard lock(mutex_);
+        StreamInbox::release_credit(conn_, id, size);
     }
 
     void MultiServerConnection::close() noexcept
@@ -396,11 +635,13 @@ namespace yuan::net::quic
         if (crypto_ctx_)
             ngtcp2_crypto_ossl_ctx_del(crypto_ctx_);
         crypto_ctx_ = nullptr;
-        if (ssl_)
+        if (ssl_) {
+            SSL_set_app_data(ssl_, nullptr);
             SSL_free(ssl_);
+        }
         ssl_ = nullptr;
         inbox_.clear_all();
-        pending_write_.clear();
+        outbox_ = {};
     }
 
     ngtcp2_conn *MultiServerConnection::get_conn(ngtcp2_crypto_conn_ref *ref)
@@ -408,12 +649,11 @@ namespace yuan::net::quic
         return ref ? static_cast<MultiServerConnection *>(ref->user_data)->conn_ : nullptr;
     }
 
-    int MultiServerConnection::recv_stream(ngtcp2_conn *, uint32_t, int64_t stream_id, uint64_t, const uint8_t *data,
+    int MultiServerConnection::recv_stream(ngtcp2_conn *, uint32_t flags, int64_t stream_id, uint64_t offset, const uint8_t *data,
                                            size_t len, void *user_data, void *)
     {
         auto *self = static_cast<MultiServerConnection *>(user_data);
-        QuicUtils::log("endpoint_stream_received", "id=" + std::to_string(self->id_) + " bytes=" + std::to_string(len));
-        self->inbox_.push(stream_id, data, len);
+        self->inbox_.push(stream_id, offset, data, len, flags & NGTCP2_STREAM_DATA_FLAG_FIN);
         return 0;
     }
 
@@ -448,7 +688,12 @@ namespace yuan::net::quic
     bool MultiServerEndpoint::configure(const ServerOptions &options, std::string *error)
     {
         close();
-        if (options.certificate_file.empty() || options.private_key_file.empty()) {
+        if (options.alpn.empty() || options.alpn.size() > 255 || (options.p2p_mode && options.alpn != "p2pdev/2")) {
+            if (error)
+                *error = "invalid QUIC endpoint ALPN";
+            return false;
+        }
+        if (!valid_credentials(options)) {
             if (error)
                 *error = "QUIC server certificate and private key are required";
             return false;
@@ -457,10 +702,26 @@ namespace yuan::net::quic
         return true;
     }
 
+    bool MultiServerEndpoint::attach_udp_socket(yuan::net::UdpSocket *socket, std::string *error)
+    {
+        if (socket_ || !socket || !socket->valid() || !socket->local_port()) {
+            if (error)
+                *error = "invalid external QUIC UDP socket";
+            return false;
+        }
+        socket_ = socket;
+        return true;
+    }
+
     bool MultiServerEndpoint::listen(std::string *error)
     {
-        socket_ = std::make_unique<yuan::net::UdpSocket>(yuan::net::InetAddress{"0.0.0.0", options_.port});
-        if (!socket_->bind() || !socket_->set_nonblocking(true)) {
+        if (ssl_ctx_)
+            return false;
+        if (!socket_) {
+            owned_socket_ = std::make_unique<UdpSocket>(InetAddress{"0.0.0.0", options_.port});
+            socket_ = owned_socket_.get();
+        }
+        if ((owned_socket_ && !socket_->bind()) || !socket_->set_nonblocking(true)) {
             if (error)
                 *error = "QUIC server endpoint UDP socket setup failed";
             close();
@@ -470,14 +731,15 @@ namespace yuan::net::quic
         OPENSSL_init_ssl(0, nullptr);
         ssl_ctx_ = SSL_CTX_new(TLS_server_method());
         if (!ssl_ctx_ || SSL_CTX_set_min_proto_version(ssl_ctx_, TLS1_3_VERSION) != 1 ||
-            SSL_CTX_use_certificate_file(ssl_ctx_, options_.certificate_file.c_str(), SSL_FILETYPE_PEM) != 1 ||
-            SSL_CTX_use_PrivateKey_file(ssl_ctx_, options_.private_key_file.c_str(), SSL_FILETYPE_PEM) != 1 ||
-            SSL_CTX_check_private_key(ssl_ctx_) != 1) {
+            !use_credentials(ssl_ctx_, options_)) {
             if (error)
                 *error = "QUIC server endpoint TLS certificate initialization failed";
             close();
             return false;
         }
+        SSL_CTX_set_alpn_select_cb(ssl_ctx_, &select_alpn, &options_.alpn);
+        if (options_.p2p_mode)
+            SSL_CTX_set_client_hello_cb(ssl_ctx_, require_alpn, nullptr);
         QuicUtils::log("endpoint_listening", "local_port=" + std::to_string(local_port_));
         return true;
     }
@@ -528,10 +790,10 @@ namespace yuan::net::quic
 
         const uint64_t conn_id = next_connection_id_++;
         auto conn = std::make_shared<MultiServerConnection>(
-            conn_id, socket_.get(), &send_mutex_, ssl_ctx_, local_port_,
+            conn_id, socket_, &send_mutex_, ssl_ctx_, local_port_,
             [this](const std::string &key, uint64_t id) { register_cid(key, id); });
         ngtcp2_cid server_scid{};
-        if (!conn->initialize(header, datagram.peer, server_scid, error)) {
+        if (!conn->initialize(header, datagram.peer, server_scid, options_, error)) {
             return nullptr;
         }
         {
@@ -541,6 +803,24 @@ namespace yuan::net::quic
             cid_to_conn_id_[QuicUtils::cid_key(server_scid.data, server_scid.datalen)] = conn_id;
         }
         return conn;
+    }
+
+    PollResult MultiServerEndpoint::input_datagram(const UdpDatagram &datagram, std::string *error)
+    {
+        if (!options_.external_receive || !socket_ || !ssl_ctx_ || datagram.payload.empty())
+            return PollResult::failed;
+        return process_datagram(datagram, error);
+    }
+
+    PollResult MultiServerEndpoint::process_datagram(const UdpDatagram &datagram, std::string *error)
+    {
+        auto conn = find_or_create_connection(datagram, error);
+        if (!conn)
+            return PollResult::idle;
+        const auto result = conn->handle_datagram(datagram, error);
+        if (result == PollResult::failed)
+            conn->close();
+        return result;
     }
 
     PollResult MultiServerEndpoint::poll(std::vector<std::shared_ptr<ServerConnection>> &connections,
@@ -555,7 +835,7 @@ namespace yuan::net::quic
 
         bool any_received = false;
         constexpr int kMaxPacketsPerPoll = 64;
-        for (int i = 0; i < kMaxPacketsPerPoll; ++i) {
+        for (int i = 0; !options_.external_receive && i < kMaxPacketsPerPoll; ++i) {
             yuan::net::UdpDatagram datagram;
             const int received = socket_->receive(datagram, 64 * 1024);
             if (received < 0)
@@ -565,12 +845,8 @@ namespace yuan::net::quic
             any_received = true;
 
             std::string conn_error;
-            auto conn = find_or_create_connection(datagram, &conn_error);
-            if (!conn)
-                continue;
-            if (conn->handle_datagram(datagram, &conn_error) == PollResult::failed) {
-                conn->close();
-            }
+            if (process_datagram(datagram, &conn_error) == PollResult::failed && options_.p2p_mode && error)
+                *error = conn_error;
         }
 
         std::lock_guard lock(map_mutex_);
@@ -606,9 +882,8 @@ namespace yuan::net::quic
         if (ssl_ctx_)
             SSL_CTX_free(ssl_ctx_);
         ssl_ctx_ = nullptr;
-        if (socket_)
-            socket_->close();
-        socket_.reset();
+        socket_ = nullptr;
+        owned_socket_.reset();
         local_port_ = 0;
     }
 #endif
