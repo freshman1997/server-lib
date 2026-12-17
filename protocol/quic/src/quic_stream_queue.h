@@ -7,6 +7,7 @@
 #include <deque>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -36,8 +37,38 @@ namespace yuan::net::quic
             std::vector<uint8_t> bytes;
         };
 
-        // At most one generated packet can be waiting for the UDP socket.
-        std::optional<PendingPacket> pending_packet;
+        // Generated packets remain individually addressable. This permits
+        // aggregate ngtcp2 generation while retaining one-UDP-datagram
+        // semantics on platforms without GSO.
+        std::deque<PendingPacket> pending_packets;
+
+        // Connection-thread-only pacing state. The target grows slowly while
+        // UDP accepts bursts and is cut immediately when the socket blocks.
+        unsigned burst_target = 2;
+        unsigned burst_successes = 0;
+
+        unsigned choose_burst(size_t send_quantum, size_t payload) const noexcept
+        {
+            constexpr unsigned min_burst = 1;
+            constexpr unsigned max_burst = 16;
+            const auto quantum_burst = payload ? static_cast<unsigned>((send_quantum + payload - 1) / payload) : min_burst;
+            const auto congestion_hint = std::clamp(quantum_burst, min_burst, max_burst);
+            return std::clamp(std::min(burst_target, congestion_hint), min_burst, max_burst);
+        }
+
+        void note_burst_sent() noexcept
+        {
+            if (++burst_successes >= 8) {
+                burst_successes = 0;
+                burst_target = std::min<unsigned>(burst_target + 1, 16);
+            }
+        }
+
+        void note_burst_blocked() noexcept
+        {
+            burst_successes = 0;
+            burst_target = std::max<unsigned>(burst_target / 2, 1);
+        }
 
         size_t write_capacity(int64_t id) const noexcept
         {
@@ -57,7 +88,7 @@ namespace yuan::net::quic
             return std::min(per_stream - stream.retained(), available);
         }
 
-        bool enqueue(int64_t id, const std::vector<uint8_t> &bytes, bool fin, std::string *error)
+        bool enqueue(int64_t id, std::span<const uint8_t> bytes, bool fin, std::string *error)
         {
             const auto it = streams_.find(id);
             const bool closed = it != streams_.end() && it->second.fin;

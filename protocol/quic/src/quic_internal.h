@@ -1,6 +1,7 @@
 #pragma once
 
 #include "quic_transport.h"
+#include "quic_timing.h"
 #include "net/socket/socket_ops.h"
 #include "net/socket/udp_socket.h"
 #include "logger.h"
@@ -13,12 +14,14 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #ifdef _WIN32
 #include <ws2tcpip.h>
+#include <wincrypt.h>
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -128,9 +131,12 @@ namespace yuan::net::quic
             ngtcp2_transport_params params{};
             ngtcp2_transport_params_default(&params);
             params.initial_max_streams_bidi = 64;
-            params.initial_max_stream_data_bidi_local = 256 * 1024;
-            params.initial_max_stream_data_bidi_remote = 256 * 1024;
-            params.initial_max_data = 1024 * 1024;
+            // The node forwards long-lived TCP streams. Keep the receive
+            // windows above a typical WAN bandwidth-delay product; the
+            // product-level write queues still provide the memory bound.
+            params.initial_max_stream_data_bidi_local = 8 * 1024 * 1024;
+            params.initial_max_stream_data_bidi_remote = 8 * 1024 * 1024;
+            params.initial_max_data = 64 * 1024 * 1024;
             return params;
         }
 
@@ -160,6 +166,7 @@ namespace yuan::net::quic
 #endif
 
 #if YUAN_QUIC_BACKEND_READY
+        inline static thread_local StreamQueue *aggregate_queue = nullptr;
         static bool channel_binding(SSL *ssl, std::string_view protocol, ChannelBinding &out)
         {
             const unsigned char *selected = nullptr;
@@ -213,6 +220,28 @@ namespace yuan::net::quic
 
         enum class PacketSend { sent, blocked, dropped, failed };
 
+        static void configure_crypto_callbacks(ngtcp2_callbacks &callbacks)
+        {
+            callbacks.encrypt = [](uint8_t *dest, const ngtcp2_crypto_aead *aead,
+                                   const ngtcp2_crypto_aead_ctx *ctx, const uint8_t *data, size_t size,
+                                   const uint8_t *nonce, size_t nonce_size, const uint8_t *aad, size_t aad_size) {
+                return measure<TimingStage::encrypt>([&] {
+                    return ngtcp2_crypto_encrypt_cb(dest, aead, ctx, data, size, nonce, nonce_size, aad, aad_size);
+                }, size);
+            };
+            callbacks.decrypt = [](uint8_t *dest, const ngtcp2_crypto_aead *aead,
+                                   const ngtcp2_crypto_aead_ctx *ctx, const uint8_t *data, size_t size,
+                                   const uint8_t *nonce, size_t nonce_size, const uint8_t *aad, size_t aad_size) {
+                return measure<TimingStage::decrypt>([&] {
+                    return ngtcp2_crypto_decrypt_cb(dest, aead, ctx, data, size, nonce, nonce_size, aad, aad_size);
+                }, size);
+            };
+            callbacks.hp_mask = [](uint8_t *dest, const ngtcp2_crypto_cipher *hp,
+                                   const ngtcp2_crypto_cipher_ctx *ctx, const uint8_t *sample) {
+                return measure<TimingStage::header_mask>([&] { return ngtcp2_crypto_hp_mask_cb(dest, hp, ctx, sample); });
+            };
+        }
+
         static void notify_shutdown(ngtcp2_conn *conn, UdpSocket *socket, const InetAddress &peer,
                                     std::mutex *send_mutex = nullptr) noexcept
         {
@@ -244,8 +273,11 @@ namespace yuan::net::quic
             int sent;
             int code;
             do {
-                sent = socket.send_to(peer, data, size);
-                code = sent < 0 ? platform::GetLastNativeError() : 0;
+                sent = measure<TimingStage::udp_send>([&] {
+                    const int result = socket.send_to(peer, data, size);
+                    code = result < 0 ? platform::GetLastNativeError() : 0;
+                    return result;
+                });
             } while (platform::ClassifyNativeError(code) == platform::NativeError::interrupted);
             if (lock.owns_lock())
                 lock.unlock();
@@ -275,6 +307,18 @@ namespace yuan::net::quic
             return PacketSend::failed;
         }
 
+        static ngtcp2_ssize write_aggregate_packet(ngtcp2_conn *conn, ngtcp2_path *path,
+                                                    ngtcp2_pkt_info *info, uint8_t *dest, size_t size,
+                                                    ngtcp2_tstamp timestamp, void *user_data)
+        {
+            (void)user_data;
+            auto *queue = aggregate_queue;
+            if (!queue)
+                return NGTCP2_ERR_CALLBACK_FAILURE;
+            return queue->write_packet(conn, path, dest, size, timestamp);
+        }
+
+
         static DatagramResult send_datagram(ngtcp2_conn *conn, ngtcp2_path &path, UdpSocket &socket,
                                              const InetAddress &peer, const std::vector<uint8_t> &payload,
                                              const StreamQueue &queue, std::mutex *send_mutex = nullptr)
@@ -285,7 +329,7 @@ namespace yuan::net::quic
             if (payload.size() > kMaxDatagramPayload ||
                 payload.size() + 1 + (payload.size() < 64 ? 1 : 2) > remote->max_datagram_frame_size)
                 return DatagramResult::too_large;
-            if (queue.pending_packet)
+            if (!queue.pending_packets.empty())
                 return DatagramResult::blocked;
 
             std::array<uint8_t, 4096> output{};
@@ -294,8 +338,10 @@ namespace yuan::net::quic
             ngtcp2_vec vec{payload.empty() ? &empty : const_cast<uint8_t *>(payload.data()), payload.size()};
             int accepted = 0;
             const auto now = now_ns();
-            const auto written = ngtcp2_conn_writev_datagram(conn, &path, &info, output.data(), output.size(),
-                &accepted, NGTCP2_WRITE_DATAGRAM_FLAG_NONE, 0, &vec, 1, now);
+            const auto written = measure<TimingStage::write_packet>([&] {
+                return ngtcp2_conn_writev_datagram(conn, &path, &info, output.data(), output.size(),
+                    &accepted, NGTCP2_WRITE_DATAGRAM_FLAG_NONE, 0, &vec, 1, now);
+            });
             if (written == NGTCP2_ERR_INVALID_ARGUMENT)
                 return DatagramResult::too_large;
             if (written == NGTCP2_ERR_INVALID_STATE)
@@ -316,19 +362,18 @@ namespace yuan::net::quic
         }
 
         static bool send(ngtcp2_conn *conn, ngtcp2_path *path, UdpSocket &socket, const InetAddress &peer,
-                         StreamQueue &queue, int64_t id, const std::vector<uint8_t> &bytes, bool fin,
+                         StreamQueue &queue, int64_t id, std::span<const uint8_t> bytes, bool fin,
                          std::string *error, std::mutex *mutex = nullptr)
         {
             if (!queue.enqueue(id, bytes, fin, error))
                 return false;
-            std::vector<uint8_t> packet;
-            return flush_poll_response(conn, path, socket, peer, queue, packet, true, "send", error, mutex)
+            return flush_poll_response(conn, path, socket, peer, queue, nullptr, true, "send", error, mutex)
                    != PollResult::failed;
         }
 
         static PollResult flush_poll_response(ngtcp2_conn *conn, ngtcp2_path *path, yuan::net::UdpSocket &socket,
                                               const yuan::net::InetAddress &peer, StreamQueue &queue,
-                                              std::vector<uint8_t> &packet,
+                                              std::vector<uint8_t> *packet,
                                               bool idle_when_empty, const char *role, std::string *error,
                                               std::mutex *send_mutex = nullptr)
         {
@@ -341,42 +386,89 @@ namespace yuan::net::quic
                     return PollResult::failed;
                 }
             }
-            if (auto &pending = queue.pending_packet; pending) {
-                const auto status = send_packet(socket, pending->destination, pending->bytes.data(),
-                                                pending->bytes.size(), role, error, send_mutex, false);
-                if (status == PacketSend::blocked)
-                    return PollResult::idle;
-                if (status == PacketSend::sent)
-                    packet = std::move(pending->bytes);
-                pending.reset();
-                if (status == PacketSend::failed)
-                    return PollResult::failed;
-                ngtcp2_conn_update_pkt_tx_time(conn, timestamp);
-                return status == PacketSend::sent ? PollResult::received : PollResult::idle;
+            if (!queue.pending_packets.empty()) {
+                const auto pending_burst = std::clamp(queue.burst_target, 1u, 16u);
+                bool sent_any = false;
+                for (unsigned i = 0; i < pending_burst && !queue.pending_packets.empty(); ++i) {
+                    auto &pending = queue.pending_packets.front();
+                    const auto status = send_packet(socket, pending.destination, pending.bytes.data(),
+                                                    pending.bytes.size(), role, error, send_mutex, false);
+                    if (status == PacketSend::blocked)
+                    {
+                        queue.note_burst_blocked();
+                        return sent_any ? PollResult::received : PollResult::idle;
+                    }
+                    if (status == PacketSend::failed)
+                        return PollResult::failed;
+                    if (status == PacketSend::sent && packet && !sent_any)
+                        *packet = std::move(pending.bytes);
+                    queue.pending_packets.pop_front();
+                    sent_any = sent_any || status == PacketSend::sent;
+                    if (status == PacketSend::sent)
+                        queue.note_burst_sent();
+                    ngtcp2_conn_update_pkt_tx_time(conn, timestamp);
+                }
+                return sent_any ? PollResult::received : PollResult::idle;
             }
 
-            std::array<uint8_t, 4096> output{};
-            const auto written = queue.write_packet(conn, path, output.data(), output.size(), timestamp);
+            // Generate a bounded burst in one ngtcp2 call. The output is
+            // still split into independent UDP datagrams below, so this path
+            // is safe before a native GSO sender is available.
+            const auto payload = ngtcp2_conn_get_path_max_tx_udp_payload_size2(conn);
+            const auto aggregate_packets = queue.choose_burst(ngtcp2_conn_get_send_quantum2(conn), payload);
+            const auto output_size = std::min<std::size_t>(64 * 1024, std::max<std::size_t>(4096, payload * aggregate_packets));
+            std::array<uint8_t, 64 * 1024> output{};
+            size_t segment_size = 0;
+            auto *previous_queue = aggregate_queue;
+            aggregate_queue = &queue;
+            const auto written = measure<TimingStage::write_packet>([&] {
+                ngtcp2_pkt_info info{};
+                return ngtcp2_conn_write_aggregate_pkt2(conn, path, &info, output.data(), output_size,
+                    &segment_size, &QuicUtils::write_aggregate_packet, aggregate_packets, timestamp);
+            });
+            aggregate_queue = previous_queue;
             if (written < 0) {
                 if (error)
                     *error = std::string("ngtcp2 ") + role + " write packet failed: " +
                         ngtcp2_strerror(static_cast<int>(written));
                 return PollResult::failed;
             }
-            if (written > 0) {
-                const auto status = send_packet(socket, peer, output.data(), static_cast<std::size_t>(written),
-                                                role, error, send_mutex);
-                if (status == PacketSend::failed)
-                    return PollResult::failed;
-                if (status == PacketSend::blocked) {
-                    queue.pending_packet.emplace(StreamQueue::PendingPacket{
-                        peer, {output.begin(), output.begin() + written}});
-                    return PollResult::idle;
+                if (written > 0) {
+                const auto total = static_cast<std::size_t>(written);
+                const auto stride = segment_size ? segment_size : total;
+                std::size_t offset = 0;
+                while (offset < total) {
+                    const auto count = std::min(stride, total - offset);
+                    if (offset == 0) {
+                        const auto status = send_packet(socket, peer, output.data(), count,
+                                                        role, error, send_mutex);
+                        if (status == PacketSend::failed)
+                            return PollResult::failed;
+                        if (status == PacketSend::blocked) {
+                            queue.note_burst_blocked();
+                            queue.pending_packets.push_back(StreamQueue::PendingPacket{
+                                peer, {output.begin(), output.begin() + count}});
+                            offset += count;
+                            while (offset < total) {
+                                const auto remaining = std::min(stride, total - offset);
+                                queue.pending_packets.push_back(StreamQueue::PendingPacket{
+                                    peer, {output.begin() + offset, output.begin() + offset + remaining}});
+                                offset += remaining;
+                            }
+                            break;
+                        }
+                        if (status == PacketSend::dropped)
+                            return PollResult::idle;
+                        queue.note_burst_sent();
+                    } else {
+                        queue.pending_packets.push_back(StreamQueue::PendingPacket{
+                            peer, {output.begin() + offset, output.begin() + offset + count}});
+                    }
+                    offset += count;
                 }
                 ngtcp2_conn_update_pkt_tx_time(conn, timestamp);
-                if (status == PacketSend::dropped)
-                    return PollResult::idle;
-                packet.assign(output.begin(), output.begin() + written);
+                if (packet)
+                    packet->assign(output.begin(), output.begin() + std::min(stride, total));
                 return PollResult::received;
             }
             return idle_when_empty ? PollResult::idle : PollResult::received;
@@ -402,6 +494,7 @@ namespace yuan::net::quic
         bool connect(std::string *error) override;
         bool open_stream(uint64_t &stream_id, std::string *error) override;
         bool write(uint64_t stream_id, const std::vector<uint8_t> &data, std::string *error) override;
+        bool write_bytes(uint64_t stream_id, std::span<const uint8_t> data, std::string *error) override;
         bool half_close_stream(uint64_t stream_id, std::string *error) override;
         bool reset_stream(uint64_t stream_id, uint64_t app_error_code, std::string *error) override;
         State state() const noexcept override;
@@ -424,7 +517,8 @@ namespace yuan::net::quic
     private:
         bool init_tls_session(std::string *error);
         bool open_socket(std::string *error);
-        PollResult process_datagram(const UdpDatagram &datagram, std::vector<uint8_t> &packet, std::string *error);
+        PollResult process_datagram(std::span<const uint8_t> payload, const InetAddress &peer,
+                                    std::vector<uint8_t> *packet, std::string *error);
 #if YUAN_QUIC_HAS_NGTCP2 && YUAN_QUIC_HAS_OPENSSL_BACKEND
         static ngtcp2_conn *get_conn(ngtcp2_crypto_conn_ref *ref);
         static int recv_stream_data_cb(ngtcp2_conn *, uint32_t, int64_t stream_id, uint64_t, const uint8_t *data,
@@ -437,6 +531,8 @@ namespace yuan::net::quic
         State state_ = State::disabled;
         std::unique_ptr<UdpSocket> owned_socket_;
         UdpSocket *socket_ = nullptr;
+        // Keep space for a full UDP datagram without allocating or clearing it per poll.
+        std::array<uint8_t, 64 * 1024> receive_buffer_;
         uint16_t local_port_ = 0;
         ConnectionPhase phase_ = ConnectionPhase::idle;
         bool tls_ready_ = false;
@@ -534,6 +630,7 @@ namespace yuan::net::quic
         PollResult poll(std::vector<uint8_t> &packet, std::string *error) override;
         bool handshake_completed() const noexcept override;
         bool write(int64_t stream_id, const std::vector<uint8_t> &data, std::string *error) override;
+        bool write_bytes(int64_t stream_id, std::span<const uint8_t> data, std::string *error) override;
         bool half_close_stream(int64_t stream_id, std::string *error) override;
         bool reset_stream(int64_t stream_id, uint64_t app_error_code, std::string *error) override;
         std::vector<StreamData> take_received_streams() override;

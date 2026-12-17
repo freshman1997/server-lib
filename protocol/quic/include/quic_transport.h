@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string_view>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,7 @@ struct ServerOptions {
     bool external_receive = false;
     uint32_t initial_peer_bidi_streams = 0; // Zero retains the mode's default receive limit.
     bool enable_datagrams = false;
+    bool kcp_nocwnd = false;
 };
 
 struct StreamData {
@@ -105,6 +107,12 @@ public:
     virtual ConnectionPhase connection_phase() const noexcept = 0;
     virtual bool open_stream(uint64_t &stream_id, std::string *error = nullptr) = 0;
     virtual bool write(uint64_t stream_id, const std::vector<uint8_t> &data, std::string *error = nullptr) = 0;
+    // The caller's storage is only borrowed for the duration of this call.
+    virtual bool write_bytes(uint64_t stream_id, std::span<const uint8_t> data, std::string *error = nullptr)
+    {
+        return write(stream_id, data.empty() ? std::vector<uint8_t>{} :
+            std::vector<uint8_t>(data.begin(), data.end()), error);
+    }
     virtual bool half_close_stream(uint64_t, std::string *error = nullptr)
     {
         if (error)
@@ -170,6 +178,12 @@ public:
     virtual PollResult poll(std::vector<uint8_t> &packet, std::string *error = nullptr) = 0;
     virtual bool handshake_completed() const noexcept = 0;
     virtual bool write(int64_t stream_id, const std::vector<uint8_t> &data, std::string *error = nullptr) = 0;
+    // The caller's storage is only borrowed for the duration of this call.
+    virtual bool write_bytes(int64_t stream_id, std::span<const uint8_t> data, std::string *error = nullptr)
+    {
+        return write(stream_id, data.empty() ? std::vector<uint8_t>{} :
+            std::vector<uint8_t>(data.begin(), data.end()), error);
+    }
     virtual bool half_close_stream(int64_t, std::string *error = nullptr)
     {
         if (error)

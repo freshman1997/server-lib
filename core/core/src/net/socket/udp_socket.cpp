@@ -70,13 +70,18 @@ namespace yuan::net
             return -1;
         }
         out.payload.resize(max_size);
-        const int received = socket::recv_from(fd_, out.payload.data(), max_size, &out.peer);
+        const int received = receive(out.payload.data(), max_size, out.peer);
         if (received >= 0) {
             out.payload.resize(static_cast<std::size_t>(received));
         } else {
             out.payload.clear();
         }
         return received;
+    }
+
+    int UdpSocket::receive(uint8_t *data, std::size_t size, InetAddress &peer)
+    {
+        return socket::recv_from(fd_, data, size, &peer);
     }
 
     void UdpSocket::close() noexcept

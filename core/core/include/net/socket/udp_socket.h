@@ -31,6 +31,7 @@ public:
 
     int send_to(const InetAddress &peer, const uint8_t *data, std::size_t size);
     int receive(UdpDatagram &out, std::size_t max_size = 64 * 1024);
+    int receive(uint8_t *data, std::size_t size, InetAddress &peer);
     void close() noexcept;
 
 private:

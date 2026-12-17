@@ -1,5 +1,6 @@
 #include "quic_stream_inbox.h"
 #include "quic_stream_queue.h"
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -21,7 +22,8 @@ namespace {
         require(limit > 0, "empty stream has no capacity");
         std::vector<uint8_t> data(limit, 42);
         require(out.enqueue(0, data, false, nullptr), "write at limit");
-        require(!out.enqueue(0, {1}, false, nullptr), "accepted over limit");
+        const uint8_t extra[] = {1};
+        require(!out.enqueue(0, extra, false, nullptr), "accepted over limit");
         require(out.enqueue(0, {}, true, nullptr), "FIN blocked at limit");
         require(!out.enqueue(0, {}, true, nullptr), "duplicate FIN");
         for (int id : {4, 8, 12})
@@ -86,14 +88,31 @@ namespace {
         retired->close();
         until([&] { return peers.size() == 1 && peers.front() != retired; });
         uint64_t id = 0;
-        require(second->open_stream(id, &error) && second->write(id, {42}, &error), error);
+        const std::vector<uint8_t> expected(32 * 1024, 42);
+        auto payload = expected;
+        require(second->open_stream(id, &error) && second->write_bytes(id, payload, &error), error);
+        // Only the first packet can have been sent; later sends must use the queue's copy.
+        std::fill(payload.begin(), payload.end(), 0);
+        std::vector<uint8_t> received;
         until([&] {
             require(peers.size() == 1, "wrong live connection count");
             for (const auto &event : peers.front()->take_received_streams())
-                if (event.data == std::vector<uint8_t>{42})
-                    return true;
-            return false;
+                received.insert(received.end(), event.data.begin(), event.data.end());
+            return received.size() >= expected.size();
         });
+        require(received == expected, "queued bytes changed after caller reused its buffer");
+
+        // The responder also queues writes past the lifetime of the caller's buffer.
+        payload = expected;
+        require(peers.front()->write_bytes(id, payload, &error), error);
+        std::fill(payload.begin(), payload.end(), 0);
+        received.clear();
+        until([&] {
+            for (const auto &event : second->take_received_streams())
+                received.insert(received.end(), event.data.begin(), event.data.end());
+            return received.size() >= expected.size();
+        });
+        require(received == expected, "queued reply changed after caller reused its buffer");
         endpoint->close();
         require(peers.front()->poll(packet) == PollResult::closed, "connection survived endpoint");
     }

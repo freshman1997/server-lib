@@ -13,10 +13,39 @@
 
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <unordered_map>
 
 namespace filesync::peer {
+
+namespace {
+
+bool manifest_metadata_equal(const model::Manifest& left, const model::Manifest& right) {
+    if (left.size() != right.size()) return false;
+
+    auto left_entry = left.begin();
+    auto right_entry = right.begin();
+    while (left_entry != left.end()) {
+        if (left_entry->first != right_entry->first ||
+            left_entry->second.is_directory != right_entry->second.is_directory ||
+            left_entry->second.size != right_entry->second.size ||
+            left_entry->second.mtime != right_entry->second.mtime) {
+            return false;
+        }
+        ++left_entry;
+        ++right_entry;
+    }
+    return true;
+}
+
+std::uint32_t remote_poll_interval_ms(int scan_interval_ms) {
+    const auto interval = static_cast<std::uint64_t>(std::max(scan_interval_ms, 1)) * 10;
+    return static_cast<std::uint32_t>(std::min<std::uint64_t>(
+        interval, std::numeric_limits<std::uint32_t>::max()));
+}
+
+} // namespace
 
 void send(yuan::net::ConnectionContext& context, const std::string& text) {
     if (!context.try_append_output(text)) throw std::runtime_error("filesync output buffer full");
@@ -61,10 +90,19 @@ public:
         server_.set_error_callback(std::bind(&Service::on_close, this, std::placeholders::_1));
         if (!server_.bind(config_.listen_host, config_.listen_port, runtime_)) return false;
         if (!config_.peer_host.empty()) {
-            runtime_.schedule(0, std::bind(&Service::start_outbound, this));
+            // Perform the first exchange immediately. Later exchanges are driven by
+            // local change detection; a slower reconciliation timer still checks
+            // for changes made on the peer while this endpoint was offline.
+            runtime_.schedule(0, [this]() { start_outbound(true); });
             if (config_.sync_mode != "send_only") {
-                timer_ = runtime_.schedule_periodic(static_cast<std::uint32_t>(config_.scan_interval_ms),
-                    static_cast<std::uint32_t>(config_.scan_interval_ms), std::bind(&Service::start_outbound, this), -1);
+                local_change_timer_ = runtime_.schedule_periodic(
+                    static_cast<std::uint32_t>(config_.scan_interval_ms),
+                    static_cast<std::uint32_t>(config_.scan_interval_ms),
+                    [this]() { poll_local_changes(); }, -1);
+                remote_poll_timer_ = runtime_.schedule_periodic(
+                    remote_poll_interval_ms(config_.scan_interval_ms),
+                    remote_poll_interval_ms(config_.scan_interval_ms),
+                    [this]() { start_outbound(true); }, -1);
             }
         }
         std::cout << "filesync v4 listening on " << config_.listen_host << ':' << config_.listen_port << '\n';
@@ -151,6 +189,8 @@ private:
                     if (state.receiver.apply_line(frame)) {
                         state.manifest = scan::paths(config_);
                         config::save_state(config_, state.manifest);
+                        observed_manifest_ = state.manifest;
+                        observed_manifest_ready_ = true;
                         if (config_.sync_mode == "receive_only") {
                             send(context, "READY\n");
                             state.state = State::Ack;
@@ -277,6 +317,8 @@ private:
                 const auto flush_result = co_await client_->runtime_view().flush(context.shared_handle());
                 if (flush_result.status != yuan::coroutine::IoStatus::success) throw std::runtime_error("filesync final acknowledgement failed");
                 config::save_state(config_, manifest);
+                observed_manifest_ = scan::paths(config_);
+                observed_manifest_ready_ = true;
                 std::cout << "filesync send-only sync complete" << std::endl;
                 running_ = false;
                 runtime_.stop();
@@ -301,6 +343,8 @@ private:
             send(*client_, "OK\n");
             if (co_await line(*client_, buffer) != "READY") throw std::runtime_error("peer did not finish");
             config::save_state(config_, scan::paths(config_));
+            observed_manifest_ = scan::paths(config_);
+            observed_manifest_ready_ = true;
             std::cout << "filesync sync round complete outbound" << std::endl;
         } catch (const std::exception& error) {
             std::cerr << "outbound filesync error: " << error.what() << '\n';
@@ -310,11 +354,34 @@ private:
         co_return;
     }
 
-    void start_outbound() {
+    void start_outbound(bool force) {
         if (task_ && !task_->done()) return;
+        if (!force && !observed_manifest_ready_) return;
         task_.reset();
         task_ = std::make_unique<yuan::coroutine::Task<void>>(outbound());
         task_->resume();
+    }
+
+    void poll_local_changes() {
+        if (running_) return;
+
+        try {
+            const auto current = scan::paths(config_);
+            if (!observed_manifest_ready_) {
+                observed_manifest_ = current;
+                observed_manifest_ready_ = true;
+                return;
+            }
+
+            if (!manifest_metadata_equal(observed_manifest_, current)) {
+                std::cout << "filesync local change detected; starting sync" << std::endl;
+                // Keep the previous snapshot until outbound() starts. This makes a
+                // change during a transfer visible to the next polling pass.
+                start_outbound(false);
+            }
+        } catch (const std::exception& error) {
+            std::cerr << "filesync change scan error: " << error.what() << '\n';
+        }
     }
 
     model::Config config_;
@@ -323,7 +390,10 @@ private:
     std::unordered_map<uintptr_t, Inbound> inbound_;
     std::shared_ptr<yuan::net::StreamClientSession> client_;
     std::unique_ptr<yuan::coroutine::Task<void>> task_;
-    yuan::timer::TimerHandle timer_;
+    yuan::timer::TimerHandle local_change_timer_;
+    yuan::timer::TimerHandle remote_poll_timer_;
+    model::Manifest observed_manifest_;
+    bool observed_manifest_ready_ = false;
     bool running_ = false;
 };
 }

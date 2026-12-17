@@ -119,9 +119,9 @@ namespace yuan::net::quic
             return PollResult::failed;
         }
         yuan::net::UdpDatagram datagram;
-        const int received = socket_->receive(datagram, 64 * 1024);
+        const int received = measure<TimingStage::udp_recv>([&] { return socket_->receive(datagram, 64 * 1024); });
         if (received <= 0 && conn_)
-            return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, outbox_, packet,
+            return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, outbox_, &packet,
                                                   true, "server", error);
         if (received <= 0)
             return PollResult::idle;
@@ -134,8 +134,9 @@ namespace yuan::net::quic
         remote_address_ = datagram.peer;
 
         ngtcp2_pkt_info pi{};
-        const int rv = ngtcp2_conn_read_pkt(conn_, &path_, &pi, datagram.payload.data(), datagram.payload.size(),
-                                            QuicUtils::now_ns());
+        const int rv = measure<TimingStage::read_packet>([&] {
+            return ngtcp2_conn_read_pkt(conn_, &path_, &pi, datagram.payload.data(), datagram.payload.size(), QuicUtils::now_ns());
+        }, datagram.payload.size());
         if (rv != 0) {
             if (error) {
                 *error = std::string("ngtcp2 server read packet failed: ") + ngtcp2_strerror(rv);
@@ -160,7 +161,7 @@ namespace yuan::net::quic
             QuicUtils::log("server_read_failed", error ? *error : "");
             return PollResult::failed;
         }
-        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, datagram.peer, outbox_, packet, true, "server", error);
+        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, datagram.peer, outbox_, &packet, true, "server", error);
     }
 
     bool SingleServer::handshake_completed() const noexcept
@@ -328,9 +329,7 @@ namespace yuan::net::quic
         QuicUtils::stream_callbacks<SingleServer>(callbacks);
         QuicUtils::configure_datagrams<SingleServer>(options_.enable_datagrams, params, callbacks);
         callbacks.handshake_completed = &SingleServer::handshake_done;
-        callbacks.encrypt = ngtcp2_crypto_encrypt_cb;
-        callbacks.decrypt = ngtcp2_crypto_decrypt_cb;
-        callbacks.hp_mask = ngtcp2_crypto_hp_mask_cb;
+        QuicUtils::configure_crypto_callbacks(callbacks);
         callbacks.update_key = ngtcp2_crypto_update_key_cb;
         callbacks.delete_crypto_aead_ctx = ngtcp2_crypto_delete_crypto_aead_ctx_cb;
         callbacks.delete_crypto_cipher_ctx = ngtcp2_crypto_delete_crypto_cipher_ctx_cb;
@@ -415,9 +414,7 @@ namespace yuan::net::quic
         QuicUtils::stream_callbacks<MultiServerConnection>(callbacks);
         QuicUtils::configure_datagrams<MultiServerConnection>(datagrams_enabled_, params, callbacks);
         callbacks.handshake_completed = &MultiServerConnection::handshake_done;
-        callbacks.encrypt = ngtcp2_crypto_encrypt_cb;
-        callbacks.decrypt = ngtcp2_crypto_decrypt_cb;
-        callbacks.hp_mask = ngtcp2_crypto_hp_mask_cb;
+        QuicUtils::configure_crypto_callbacks(callbacks);
         callbacks.update_key = ngtcp2_crypto_update_key_cb;
         callbacks.delete_crypto_aead_ctx = ngtcp2_crypto_delete_crypto_aead_ctx_cb;
         callbacks.delete_crypto_cipher_ctx = ngtcp2_crypto_delete_crypto_cipher_ctx_cb;
@@ -465,8 +462,9 @@ namespace yuan::net::quic
         path_ = QuicUtils::make_path(local_addr_, remote_addr_, this);
 
         ngtcp2_pkt_info pi{};
-        const int rv = ngtcp2_conn_read_pkt(conn_, &path_, &pi, datagram.payload.data(), datagram.payload.size(),
-                                            QuicUtils::now_ns());
+        const int rv = measure<TimingStage::read_packet>([&] {
+            return ngtcp2_conn_read_pkt(conn_, &path_, &pi, datagram.payload.data(), datagram.payload.size(), QuicUtils::now_ns());
+        }, datagram.payload.size());
         if (rv == NGTCP2_ERR_DRAINING) {
             closed_by_peer_ = true;
             return PollResult::closed;
@@ -498,8 +496,7 @@ namespace yuan::net::quic
                 " bytes=" + std::to_string(datagram.payload.size()));
             return PollResult::failed;
         }
-        std::vector<uint8_t> packet;
-        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, datagram.peer, outbox_, packet,
+        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, datagram.peer, outbox_, nullptr,
                                               true, "server", error, send_mutex_);
     }
 
@@ -524,7 +521,7 @@ namespace yuan::net::quic
         }
         if (closed_ || !conn_ || !socket_)
             return PollResult::closed;
-        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, outbox_, packet,
+        return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, outbox_, &packet,
                                               true, "server", error, send_mutex_);
     }
 
@@ -562,6 +559,11 @@ namespace yuan::net::quic
     }
 
     bool MultiServerConnection::write(int64_t stream_id, const std::vector<uint8_t> &data, std::string *error)
+    {
+        return write_bytes(stream_id, data, error);
+    }
+
+    bool MultiServerConnection::write_bytes(int64_t stream_id, std::span<const uint8_t> data, std::string *error)
     {
         std::lock_guard lock(mutex_);
         if (closed_ || !conn_ || !socket_ || ngtcp2_conn_get_handshake_completed2(conn_) == 0) {
@@ -854,7 +856,7 @@ namespace yuan::net::quic
         constexpr int kMaxPacketsPerPoll = 64;
         for (int i = 0; !options_.external_receive && i < kMaxPacketsPerPoll; ++i) {
             yuan::net::UdpDatagram datagram;
-            const int received = socket_->receive(datagram, 64 * 1024);
+            const int received = measure<TimingStage::udp_recv>([&] { return socket_->receive(datagram, 64 * 1024); });
             if (received < 0)
                 break;
             if (received == 0)
