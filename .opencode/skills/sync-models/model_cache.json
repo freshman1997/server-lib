@@ -130,5 +130,445 @@
     ],
     "_querySource": "manual",
     "_queriedAt": "2026-04-07T02:32:54.309Z"
+  },
+  "MiniMax-M3": {
+    "context": 512000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(fuzzy:minimax/MiniMax-M3)",
+    "_queriedAt": "2026-06-09T08:14:44.433Z"
+  },
+  "mimo-v2.5-pro": {
+    "context": 1048576,
+    "output": 16384,
+    "input": [
+      "text"
+    ],
+    "_querySource": "litellm(fuzzy:openrouter/xiaomi/mimo-v2.5-pro)",
+    "_queriedAt": "2026-06-09T08:14:45.859Z"
+  },
+  "kimi-k2.6": {
+    "context": 262144,
+    "output": 262144,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(fuzzy:azure_ai/kimi-k2.6)",
+    "_queriedAt": "2026-06-09T08:14:46.839Z"
+  },
+  "mimo-v2.5": {
+    "context": 1048576,
+    "output": 131072,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(fuzzy:openrouter/xiaomi/mimo-v2.5)",
+    "_queriedAt": "2026-06-09T08:14:46.840Z"
+  },
+  "gpt-5.5": {
+    "context": 1050000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:gpt-5.5)",
+    "_queriedAt": "2026-06-09T08:14:49.286Z"
+  },
+  "gpt-5.6": {
+    "context": 1050000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:gpt-5.6)",
+    "_queriedAt": "2026-08-19T01:43:07.789Z"
+  },
+  "qwen3.7-plus": {
+    "context": 991808,
+    "output": 65536,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(fuzzy:dashscope/qwen3.7-plus)",
+    "_queriedAt": "2026-08-19T01:43:07.794Z"
+  },
+  "qwen3.7-max": {
+    "context": 991808,
+    "output": 65536,
+    "input": [
+      "text"
+    ],
+    "_querySource": "litellm(fuzzy:dashscope/qwen3.7-max)",
+    "_queriedAt": "2026-08-19T01:43:17.674Z"
+  },
+  "gpt-5.6-terra": {
+    "context": 1050000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:gpt-5.6-terra)",
+    "_queriedAt": "2026-08-19T01:43:17.675Z"
+  },
+  "gpt-5.6-luna": {
+    "context": 1050000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:gpt-5.6-luna)",
+    "_queriedAt": "2026-08-19T01:43:17.675Z"
+  },
+  "gpt-5.6-sol": {
+    "context": 1050000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:gpt-5.6-sol)",
+    "_queriedAt": "2026-08-19T01:43:28.295Z"
+  },
+  "qwen3.8-max": {
+    "context": 991808,
+    "output": 131072,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(fuzzy:dashscope/qwen3.8-max)",
+    "_queriedAt": "2026-08-19T01:43:28.297Z"
+  },
+  "codex-auto-review": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated; corrected-fallback",
+    "_queriedAt": "2026-09-23T06:59:40.627Z",
+    "_correctedAt": "2026-09-23T07:06:52.774Z"
+  },
+  "gpt-image-2.5-sunburst": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated; corrected-fallback",
+    "_queriedAt": "2026-09-23T06:59:41.185Z",
+    "_correctedAt": "2026-09-23T07:06:52.776Z"
+  },
+  "doubao-seed-2.1-pro": {
+    "context": 256000,
+    "output": 32768,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated",
+    "_queriedAt": "2026-09-23T07:00:12.720Z"
+  },
+  "gpt-image-2": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated; corrected-fallback",
+    "_queriedAt": "2026-09-23T07:00:13.292Z",
+    "_correctedAt": "2026-09-23T07:06:52.776Z"
+  },
+  "qwen3.5-omni-plus": {
+    "context": 1000000,
+    "output": 32768,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated",
+    "_queriedAt": "2026-09-23T07:00:44.421Z"
+  },
+  "glm-5.3-anthropic": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated; corrected-fallback",
+    "_queriedAt": "2026-09-23T07:00:44.954Z",
+    "_correctedAt": "2026-09-23T07:06:52.776Z"
+  },
+  "deepseek-v4.1-flash-anthropic": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated; corrected-fallback",
+    "_queriedAt": "2026-09-23T07:01:46.468Z",
+    "_correctedAt": "2026-09-23T07:06:52.776Z"
+  },
+  "mimo-v2.6-flash-anthropic": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated; corrected-fallback",
+    "_queriedAt": "2026-09-23T07:02:48.293Z",
+    "_correctedAt": "2026-09-23T07:06:52.776Z"
+  },
+  "gemini-3.1-flash-lite-image": {
+    "context": 1048576,
+    "output": 65536,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated",
+    "_queriedAt": "2026-09-23T07:02:48.826Z"
+  },
+  "mimo-v2.6-pro": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated; corrected-fallback",
+    "_queriedAt": "2026-09-23T07:02:49.367Z",
+    "_correctedAt": "2026-09-23T07:06:52.776Z"
+  },
+  "deepseek-v4.1-flash": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated; corrected-fallback",
+    "_queriedAt": "2026-09-23T07:02:49.929Z",
+    "_correctedAt": "2026-09-23T07:06:52.776Z"
+  },
+  "qwen3.8-max-0902": {
+    "context": 262144,
+    "output": 65536,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated",
+    "_queriedAt": "2026-09-23T07:02:50.432Z"
+  },
+  "gpt-image-2.5-flare": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated; corrected-fallback",
+    "_queriedAt": "2026-09-23T07:03:51.920Z",
+    "_correctedAt": "2026-09-23T07:06:52.776Z"
+  },
+  "glm-5.3": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "estimated; corrected-fallback",
+    "_queriedAt": "2026-09-23T07:04:19.889Z",
+    "_correctedAt": "2026-09-23T07:06:52.776Z"
+  },
+  "gpt-6-luna": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:gpt-6-luna)",
+    "_queriedAt": "2026-10-09T02:11:45.618Z"
+  },
+  "gpt-6.1-sol": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:gpt-6.1-sol)",
+    "_queriedAt": "2026-10-09T02:11:45.625Z"
+  },
+  "glm-5.3-flash": {
+    "context": 1048576,
+    "output": 1048576,
+    "input": [
+      "text"
+    ],
+    "_querySource": "litellm(fuzzy:sail/zai-org/GLM-5.3-Flash)",
+    "_queriedAt": "2026-10-09T02:11:53.048Z"
+  },
+  "claude-opus-5.5": {
+    "context": 1000000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(fuzzy:openrouter/anthropic/claude-opus-5.5)",
+    "_queriedAt": "2026-10-09T02:11:53.051Z"
+  },
+  "gpt-6-astra": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:gpt-6-astra)",
+    "_queriedAt": "2026-10-09T02:11:53.053Z"
+  },
+  "mimo-v2.6-flash": {
+    "context": 1048576,
+    "output": 131072,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(fuzzy:openrouter/xiaomi/mimo-v2.6-flash)",
+    "_queriedAt": "2026-10-09T02:11:53.056Z"
+  },
+  "claude-opus-5.5-anthropic": {
+    "context": 1000000,
+    "output": 128000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "manual",
+    "_queriedAt": "2026-10-09T02:12:02.879Z"
+  },
+  "yl-gpt-6.1-sol": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "manual",
+    "_queriedAt": "2026-10-09T02:12:02.986Z"
+  },
+  "gpt-luna": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "manual",
+    "_queriedAt": "2026-10-14T10:03:55.486Z"
+  },
+  "claude-opus-5-5": {
+    "context": 1000000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "manual",
+    "_queriedAt": "2026-10-14T10:03:55.604Z"
+  },
+  "gpt-sol": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "manual",
+    "_queriedAt": "2026-10-14T10:03:55.253Z"
+  },
+  "gpt-astra": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "manual",
+    "_queriedAt": "2026-10-14T10:03:55.369Z"
+  },
+  "claude-sonnet-5-5": {
+    "context": 1000000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "manual",
+    "_queriedAt": "2026-10-30T02:37:46.991Z"
+  },
+  "gpt-6.1-terra": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "manual",
+    "_queriedAt": "2026-10-30T02:37:47.120Z"
+  },
+  "gpt-terra": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "manual",
+    "_queriedAt": "2026-10-30T02:37:47.249Z"
+  },
+  "deepseek-v4.1-flash-bd": {
+    "context": 128000,
+    "output": 32000,
+    "input": [
+      "text"
+    ],
+    "_querySource": "manual",
+    "_queriedAt": "2026-10-30T02:37:47.377Z"
+  },
+  "claude-fable-5-2": {
+    "context": 1000000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:claude-fable-5-2)",
+    "_queriedAt": "2026-11-19T01:15:25.269Z"
+  },
+  "gpt-6.2-sol": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:gpt-6.2-sol)",
+    "_queriedAt": "2026-11-19T01:15:25.272Z"
+  },
+  "gpt-6.2-astra": {
+    "context": 922000,
+    "output": 128000,
+    "input": [
+      "text",
+      "image"
+    ],
+    "_querySource": "litellm(exact:gpt-6.2-astra)",
+    "_queriedAt": "2026-11-19T01:15:25.274Z"
   }
 }

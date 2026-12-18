@@ -42,10 +42,11 @@ let _litellmData = null;
 // Node 子进程默认不继承 Windows 系统代理，必须通过 bash/sh 来调用 curl
 
 function detectShell() {
-  // 优先用 where bash 动态探测，fallback 到常见路径
+  // 优先用 where bash 动态探测，跳过 WSL bash（System32），只取 Git bash
   try {
-    const p = execFileSync("where", ["bash"], { encoding: "utf-8" }).trim().split("\n")[0].trim();
-    if (p) return p;
+    const lines = execFileSync("where", ["bash"], { encoding: "utf-8" }).trim().split("\n");
+    const gitBash = lines.find(p => p.trim().toLowerCase().includes("git") && !p.trim().toLowerCase().includes("system32"));
+    if (gitBash) return gitBash.trim();
   } catch {}
   const candidates = [
     "D:/git/Git/usr/bin/bash.exe",
@@ -55,7 +56,7 @@ function detectShell() {
   for (const c of candidates) {
     try { execFileSync(c, ["--version"], { timeout: 3000 }); return c; } catch {}
   }
-  return true; // fallback：让 Node 用默认 shell（cmd.exe），可能代理走不了
+  return true;
 }
 
 const SHELL = detectShell();
@@ -148,32 +149,38 @@ function extractLitellmParams(entry, matchedKey, matchType) {
 
 const MODEL_DEFAULTS = {
   // Claude 系列
-  "claude-sonnet-4-6":           { context: 200000,  output: 64000,  input: ["text","image"] },
   "claude-sonnet-4-5-20250929":  { context: 200000,  output: 64000,  input: ["text","image"] },
   "claude-haiku-4-5-20251001":   { context: 200000,  output: 32000,  input: ["text","image"] },
   // Gemini 系列
   "gemini-2.5-pro":              { context: 1048576, output: 65536,  input: ["text","image"] },
   "gemini-2.5-flash":            { context: 1048576, output: 65536,  input: ["text","image"] },
-  "gemini-3-pro-preview":        { context: 1048576, output: 65536,  input: ["text","image"] },
-  "gemini-3-flash-preview":      { context: 1048576, output: 65536,  input: ["text","image"] },
+  "gemini-3.1-flash-lite-preview": { context: 1048576, output: 65536, input: ["text","image"] },
   // GPT 系列（dodjoy 自定义路由）
-  "gpt-5-codex":                 { context: 400000,  output: 128000, input: ["text","image"] },
-  "gpt-5.2":                     { context: 400000,  output: 128000, input: ["text","image"] },
-  "gpt-5.2-chat":                { context: 400000,  output: 128000, input: ["text","image"] },
-  "gpt-5.2-codex":               { context: 400000,  output: 128000, input: ["text","image"] },
+  "gpt-5.5":                     { context: 1050000, output: 128000, input: ["text","image"] },
+  "gpt-5.5-opencode":            { context: 1050000, output: 128000, input: ["text","image"] },
   "gpt-5.3-codex":               { context: 400000,  output: 128000, input: ["text","image"] },
-  "gpt-5.4":                     { context: 1000000, output: 128000, input: ["text","image"] },
   // Kimi 系列（Moonshot AI）
-  "kimi-k2.5":                   { context: 128000,  output: 32000,  input: ["text"] },
-  "kimi-k2-thinking":            { context: 128000,  output: 32000,  input: ["text"] },
+  "kimi-k2.6":                   { context: 262144,  output: 262144, input: ["text","image"] },
   // GLM 系列（智谱 AI）
-  "glm-4.7":                     { context: 128000,  output: 32000,  input: ["text","image"] },
-  "glm-5":                       { context: 128000,  output: 128000, input: ["text","image"] },
-  // MiniMax 系列（官方文档：context = 204800）
-  "MiniMax-M2.5":                { context: 204800,  output: 64000,  input: ["text"] },
-  "MiniMax-M2.5-highspeed":      { context: 204800,  output: 64000,  input: ["text"] },
-  "MiniMax-M2.1":                { context: 204800,  output: 64000,  input: ["text"] },
-  "MiniMax-M2.1-highspeed":      { context: 204800,  output: 64000,  input: ["text"] },
+  "glm-5.1":                     { context: 128000,  output: 32000,  input: ["text","image"] },
+  "glm-5.1-anthropic":           { context: 128000,  output: 32000,  input: ["text","image"] },
+  "glm-5.1-xa":                  { context: 128000,  output: 32000,  input: ["text","image"] },
+  "glm-5.1-xa-anthropic":        { context: 128000,  output: 32000,  input: ["text","image"] },
+  // MiniMax 系列
+  "MiniMax-M2.7-highspeed":      { context: 204800,  output: 64000,  input: ["text"] },
+  "MiniMax-M3":                  { context: 512000,  output: 128000, input: ["text","image"] },
+  "MiniMax-M3-anthropic":        { context: 512000,  output: 128000, input: ["text","image"] },
+  // DeepSeek 系列
+  "deepseek-v4-flash":           { context: 128000,  output: 32000,  input: ["text"] },
+  "deepseek-v4-flash-anthropic": { context: 128000,  output: 32000,  input: ["text"] },
+  "deepseek-v4-pro":             { context: 128000,  output: 32000,  input: ["text"] },
+  "deepseek-v4-pro-anthropic":   { context: 128000,  output: 32000,  input: ["text"] },
+  // mimo 系列（小米）
+  "mimo-v2.5":                   { context: 1048576, output: 131072, input: ["text","image"] },
+  "mimo-v2.5-anthropic":         { context: 1048576, output: 131072, input: ["text","image"] },
+  "mimo-v2.5-pro":               { context: 1048576, output: 16384,  input: ["text"] },
+  // Qwen 系列
+  "qwen3.6-plus-deprecated":     { context: 131072,  output: 8192,   input: ["text"] },
 };
 
 // 兜底值（未知模型 + 查询失败时使用）
@@ -329,33 +336,32 @@ function printTable(title, items) {
 // ── 主流程 ────────────────────────────────────────────────────────────────────
 
 async function main() {
-  // 1. 读取合并后的完整 config（通过 opencode debug config 获取，包含所有配置文件的合并结果）
-  //    仅用于读取 apiKey 和 model，不用于写回
-  let mergedConfig;
+  // 1. 读取本地 config.json（写回目标）
+  //    注意：apiKey 必须从这里直接读取，因为 `opencode debug config` 会将密钥脱敏为 ***
+  let localConfig;
   try {
-    const raw = execSync("opencode debug config", { encoding: "utf-8", timeout: 10000 });
-    mergedConfig = JSON.parse(raw);
+    localConfig = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
   } catch (err) {
-    console.warn(`  ⚠️  opencode debug config 失败，降级读取本地 config.json：${err.message?.slice(0, 80)}`);
-    mergedConfig = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
+    console.error(`读取 ${CONFIG_PATH} 失败：${err.message}`);
+    process.exit(1);
   }
 
-  // 从合并后的 config 读取 apiKey，fallback 到环境变量
-  const apiKey = mergedConfig.provider?.dodjoy?.options?.apiKey || process.env.OPENAI_API_KEY;
-  if (!apiKey || apiKey === "YOUR_API_KEY") {
+  // 2. apiKey：本地 config → 环境变量（不能使用 debug config 的脱敏值）
+  const apiKey = localConfig.provider?.dodjoy?.options?.apiKey || process.env.OPENAI_API_KEY;
+  if (!apiKey || apiKey === "YOUR_API_KEY" || apiKey === "***") {
     console.error("错误：未找到有效的 API Key。");
     console.error("请确认 opencode config 中已设置 provider.dodjoy.options.apiKey，");
     console.error("或设置环境变量：export OPENAI_API_KEY=<你的 dodjoy key>");
     process.exit(1);
   }
 
-  // 2. 单独读取本地 config.json（写回目标，不含 opencode 内部默认值）
-  let localConfig;
+  // 3. mergedConfig 仅用于读取非敏感字段（如默认 model），密钥字段不可用
+  let mergedConfig = localConfig;
   try {
-    localConfig = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
-  } catch (err) {
-    console.error(`读取本地 config.json 失败：${err.message}`);
-    process.exit(1);
+    const raw = execSync("opencode debug config", { encoding: "utf-8", timeout: 10000 });
+    mergedConfig = JSON.parse(raw);
+  } catch {
+    // 降级使用本地 config
   }
 
   // 3. 加载本地缓存
@@ -388,13 +394,17 @@ async function main() {
   const existingModels = providerCfg.models ?? {};
   const existingIds = new Set(Object.keys(existingModels));
 
+  const remoteIdSet = new Set(remoteIds);
+
   // 从合并后的 config.model 中取默认模型（格式 "dodjoy/xxx" → 取 xxx 部分）
   const configModel = mergedConfig.model ?? "";
-  QUERY_MODEL = configModel.includes("/") ? configModel.split("/").slice(1).join("/") : configModel;
-  // 如果没配置或解析失败，fallback 到远端第一个模型
-  if (!QUERY_MODEL) QUERY_MODEL = remoteIds[0];
+  let candidate = configModel.includes("/") ? configModel.split("/").slice(1).join("/") : configModel;
+  // 验证候选模型是否在远端可用，不可用则从远端列表中选取
+  if (!candidate || !remoteIdSet.has(candidate)) {
+    candidate = remoteIds.find(id => !id.includes("-anthropic") && !id.includes("-deprecated") && !id.includes("-opencode")) ?? remoteIds[0];
+  }
+  QUERY_MODEL = candidate;
   console.log(`联网查询使用模型：${QUERY_MODEL}`);
-  const remoteIdSet = new Set(remoteIds);
 
   // 5. 计算差异
   const added   = remoteIds.filter((id) => !existingIds.has(id));
