@@ -90,6 +90,8 @@ namespace yuan::net::socket
 
     int send_to(int fd, const InetAddress &peer, const uint8_t *data, std::size_t size);
 
+    int send_to_gso(int fd, const InetAddress &peer, const uint8_t *data, std::size_t size, std::size_t segment_size);
+
     int recv_from(int fd, uint8_t *data, std::size_t size, InetAddress *peer = nullptr);
 
     bool read_exact(int fd, uint8_t *data, std::size_t size);

@@ -50,7 +50,7 @@ namespace yuan::net::quic
         unsigned choose_burst(size_t send_quantum, size_t payload) const noexcept
         {
             constexpr unsigned min_burst = 1;
-            constexpr unsigned max_burst = 16;
+            constexpr unsigned max_burst = 32;
             const auto quantum_burst = payload ? static_cast<unsigned>((send_quantum + payload - 1) / payload) : min_burst;
             const auto congestion_hint = std::clamp(quantum_burst, min_burst, max_burst);
             return std::clamp(std::min(burst_target, congestion_hint), min_burst, max_burst);
@@ -58,9 +58,9 @@ namespace yuan::net::quic
 
         void note_burst_sent() noexcept
         {
-            if (++burst_successes >= 8) {
+            if (++burst_successes >= 4) {
                 burst_successes = 0;
-                burst_target = std::min<unsigned>(burst_target + 1, 16);
+                burst_target = std::min<unsigned>(burst_target + 2, 32);
             }
         }
 

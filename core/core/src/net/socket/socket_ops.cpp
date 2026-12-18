@@ -3,14 +3,19 @@
 #include <mswsock.h>
 #include <WS2tcpip.h>
 #include <windows.h>
+#include <cstring>
 #include <fcntl.h>
 #include <mutex>
 #ifndef SIO_UDP_CONNRESET
 #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
 #endif
+#ifndef UDP_SEND_MSG_SIZE
+#define UDP_SEND_MSG_SIZE 2
+#endif
 #else
 #include <netdb.h>
 #include <netinet/tcp.h>
+#include <netinet/udp.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <poll.h>
@@ -658,6 +663,82 @@ namespace yuan::net::socket
 #else
         return static_cast<int>(
             ::sendto(fd, data, size, 0, reinterpret_cast<const sockaddr *>(&saddr), static_cast<socklen_t>(len)));
+#endif
+    }
+
+    int send_to_gso(int fd, const InetAddress &peer, const uint8_t *data, std::size_t size, std::size_t segment_size)
+    {
+        if (fd < 0 || !data || size == 0) {
+            return -1;
+        }
+        if (segment_size == 0 || segment_size >= size) {
+            return send_to(fd, peer, data, size);
+        }
+#ifdef _WIN32
+        static std::once_flag wsa_sendmsg_once;
+        static LPFN_WSASENDMSG wsa_sendmsg_fn = nullptr;
+        std::call_once(wsa_sendmsg_once, [fd]() {
+            GUID guid = WSAID_WSASENDMSG;
+            DWORD bytes = 0;
+            ::WSAIoctl(static_cast<SOCKET>(fd), SIO_GET_EXTENSION_FUNCTION_POINTER, &guid, sizeof(guid),
+                       &wsa_sendmsg_fn, sizeof(wsa_sendmsg_fn), &bytes, nullptr, nullptr);
+        });
+        if (!wsa_sendmsg_fn) {
+            ::WSASetLastError(WSAEOPNOTSUPP);
+            return -1;
+        }
+        sockaddr_storage saddr = peer.to_sockaddr();
+        const int len =
+            peer.is_ipv6() ? static_cast<int>(sizeof(::sockaddr_in6)) : static_cast<int>(sizeof(::sockaddr_in));
+        WSABUF wsa_buf{};
+        wsa_buf.len = static_cast<ULONG>(size);
+        wsa_buf.buf = const_cast<CHAR *>(reinterpret_cast<const CHAR *>(data));
+        alignas(WSACMSGHDR) char cmsg_buf[WSA_CMSG_SPACE(sizeof(DWORD))] = {};
+        WSAMSG msg{};
+        msg.name = reinterpret_cast<LPSOCKADDR>(&saddr);
+        msg.namelen = len;
+        msg.lpBuffers = &wsa_buf;
+        msg.dwBufferCount = 1;
+        msg.Control.buf = cmsg_buf;
+        msg.Control.len = static_cast<ULONG>(sizeof(cmsg_buf));
+        WSACMSGHDR *cmsg = WSA_CMSG_FIRSTHDR(&msg);
+        cmsg->cmsg_level = IPPROTO_UDP;
+        cmsg->cmsg_type = UDP_SEND_MSG_SIZE;
+        cmsg->cmsg_len = WSA_CMSG_LEN(sizeof(DWORD));
+        const DWORD seg = static_cast<DWORD>(segment_size);
+        std::memcpy(WSA_CMSG_DATA(cmsg), &seg, sizeof(seg));
+        DWORD sent = 0;
+        if (wsa_sendmsg_fn(static_cast<SOCKET>(fd), &msg, 0, &sent, nullptr, nullptr) != 0) {
+            return -1;
+        }
+        return static_cast<int>(sent);
+#elif defined(__linux__) && defined(UDP_SEGMENT)
+        sockaddr_storage saddr = peer.to_sockaddr();
+        const socklen_t len =
+            peer.is_ipv6() ? static_cast<socklen_t>(sizeof(::sockaddr_in6)) : static_cast<socklen_t>(sizeof(::sockaddr_in));
+        iovec iov{};
+        iov.iov_base = const_cast<uint8_t *>(data);
+        iov.iov_len = size;
+        alignas(cmsghdr) char cmsg_buf[CMSG_SPACE(sizeof(uint16_t))] = {};
+        msghdr msg{};
+        msg.msg_name = &saddr;
+        msg.msg_namelen = len;
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = cmsg_buf;
+        msg.msg_controllen = sizeof(cmsg_buf);
+        cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+        cmsg->cmsg_level = SOL_UDP;
+        cmsg->cmsg_type = UDP_SEGMENT;
+        cmsg->cmsg_len = CMSG_LEN(sizeof(uint16_t));
+        const uint16_t seg = static_cast<uint16_t>(segment_size);
+        std::memcpy(CMSG_DATA(cmsg), &seg, sizeof(seg));
+        return static_cast<int>(::sendmsg(fd, &msg, 0));
+#else
+        (void)peer;
+        (void)segment_size;
+        errno = ENOTSUP;
+        return -1;
 #endif
     }
 

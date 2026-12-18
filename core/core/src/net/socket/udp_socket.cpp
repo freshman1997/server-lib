@@ -64,6 +64,11 @@ namespace yuan::net
         return socket::send_to(fd_, peer, data, size);
     }
 
+    int UdpSocket::send_to_gso(const InetAddress &peer, const uint8_t *data, std::size_t size, std::size_t segment_size)
+    {
+        return socket::send_to_gso(fd_, peer, data, size, segment_size);
+    }
+
     int UdpSocket::receive(UdpDatagram &out, std::size_t max_size)
     {
         if (!valid() || max_size == 0) {

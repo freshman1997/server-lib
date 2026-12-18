@@ -313,6 +313,7 @@ namespace yuan::net::quic
         ngtcp2_settings settings{};
         ngtcp2_settings_default(&settings);
         settings.initial_ts = QuicUtils::now_ns();
+        settings.ack_thresh = 10;
         ngtcp2_transport_params params = QuicUtils::default_transport_params();
         if (options_.initial_peer_bidi_streams)
             params.initial_max_streams_bidi = options_.initial_peer_bidi_streams;
@@ -394,6 +395,7 @@ namespace yuan::net::quic
         ngtcp2_settings settings{};
         ngtcp2_settings_default(&settings);
         settings.initial_ts = QuicUtils::now_ns();
+        settings.ack_thresh = 10;
         ngtcp2_transport_params params = QuicUtils::default_transport_params();
         params.original_dcid = initial_header.dcid;
         if (options.p2p_mode) {
@@ -855,8 +857,9 @@ namespace yuan::net::quic
         bool any_received = false;
         constexpr int kMaxPacketsPerPoll = 64;
         for (int i = 0; !options_.external_receive && i < kMaxPacketsPerPoll; ++i) {
-            yuan::net::UdpDatagram datagram;
-            const int received = measure<TimingStage::udp_recv>([&] { return socket_->receive(datagram, 64 * 1024); });
+            const int received = measure<TimingStage::udp_recv>([&] {
+                return socket_->receive(receive_datagram_, 64 * 1024);
+            });
             if (received < 0)
                 break;
             if (received == 0)
@@ -864,7 +867,7 @@ namespace yuan::net::quic
             any_received = true;
 
             std::string conn_error;
-            if (process_datagram(datagram, &conn_error) == PollResult::failed && options_.p2p_mode && error)
+            if (process_datagram(receive_datagram_, &conn_error) == PollResult::failed && options_.p2p_mode && error)
                 *error = conn_error;
         }
 

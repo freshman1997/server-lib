@@ -12,16 +12,34 @@ namespace yuan::net::quic
         // Only the legacy Server and client expose a flattened byte view.
         enum class Mode { with_legacy_view, events_only };
         explicit StreamInbox(Mode mode = Mode::with_legacy_view) : mode_(mode) {}
+        void set_events_only() noexcept
+        {
+            mode_ = Mode::events_only;
+            clear_legacy();
+        }
 
         void push(int64_t id, uint64_t offset, const uint8_t *data, std::size_t len, bool fin)
         {
+            if (mode_ == Mode::with_legacy_view) [[unlikely]] {
+                last_stream_id_ = id;
+                if (len)
+                    last_data_.insert(last_data_.end(), data, data + len);
+            }
+            if (len && !fin && !queue_.empty()) [[likely]] {
+                auto &back = queue_.back();
+                if (back.stream_id == id && !back.fin && !back.reset &&
+                    back.offset + back.data.size() == offset &&
+                    back.data.size() + len <= 64 * 1024) [[likely]] {
+                    back.data.insert(back.data.end(), data, data + len);
+                    return;
+                }
+            }
             StreamData event{id, {}, fin};
             event.offset = offset;
-            if (len)
+            if (len) {
+                if (len >= 512 && !fin)
+                    event.data.reserve(64 * 1024);
                 event.data.assign(data, data + len);
-            if (mode_ == Mode::with_legacy_view) {
-                last_stream_id_ = id;
-                last_data_.insert(last_data_.end(), event.data.begin(), event.data.end());
             }
             queue_.push_back(std::move(event));
         }

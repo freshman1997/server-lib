@@ -30,6 +30,9 @@ public:
     InetAddress local_address() const;
 
     int send_to(const InetAddress &peer, const uint8_t *data, std::size_t size);
+    int send_to_gso(const InetAddress &peer, const uint8_t *data, std::size_t size, std::size_t segment_size);
+    bool gso_enabled() const noexcept { return gso_enabled_; }
+    void disable_gso() noexcept { gso_enabled_ = false; }
     int receive(UdpDatagram &out, std::size_t max_size = 64 * 1024);
     int receive(uint8_t *data, std::size_t size, InetAddress &peer);
     void close() noexcept;
@@ -37,6 +40,7 @@ public:
 private:
     int fd_ = -1;
     InetAddress local_address_;
+    bool gso_enabled_ = true;
 };
 
 } // namespace yuan::net

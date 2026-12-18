@@ -223,19 +223,93 @@ namespace yuan::net::quic
         // Keep this at least as large as the QUIC endpoint's packet output
         // buffer. Truncating a UDP datagram leaves an authenticated packet
         // undecodable and surfaces as ngtcp2 ERR_CRYPTO under long-flow load.
+#if YUAN_QUIC_BACKEND_READY
+        constexpr int kMaxPacketsPerPoll = 64;
+        InetAddress peer;
+        InetAddress last_peer;
+        bool any_received = false;
+        for (int i = 0; !options_.external_receive && i < kMaxPacketsPerPoll; ++i) {
+            const int received = measure<TimingStage::udp_recv>([&] {
+                return socket_->receive(receive_buffer_.data(), receive_buffer_.size(), peer);
+            });
+            if (received <= 0)
+                break;
+            any_received = true;
+            last_peer = peer;
+            if (conn_) {
+                auto remote = peer.is_ipv6() ?
+                    QuicUtils::make_ipv4_addr(peer.get_ip(), static_cast<uint16_t>(peer.get_port())) : peer.to_ipv4_address();
+                ngtcp2_path path = QuicUtils::make_path(local_addr_, remote, this);
+                ngtcp2_pkt_info pi{};
+                const int read_rv = measure<TimingStage::read_packet>([&] {
+                    return ngtcp2_conn_read_pkt(conn_, &path, &pi, receive_buffer_.data(),
+                                                static_cast<std::size_t>(received), QuicUtils::now_ns());
+                }, static_cast<std::size_t>(received));
+                if (read_rv == NGTCP2_ERR_DRAINING) [[unlikely]] {
+                    if (error)
+                        *error = "QUIC peer closed the connection";
+                    return PollResult::closed;
+                }
+                if (read_rv != 0) [[unlikely]] {
+                    const std::span<const uint8_t> payload(receive_buffer_.data(), static_cast<std::size_t>(received));
+                    if (error) {
+                        *error = std::string("ngtcp2 client read packet failed: ") + ngtcp2_strerror(read_rv);
+                        const int tls_error = ngtcp2_conn_get_tls_error2(conn_);
+                        if (tls_error)
+                            *error += " tls=" + std::to_string(tls_error);
+                        if (const auto openssl_error = ERR_get_error()) {
+                            char detail[256]{};
+                            ERR_error_string_n(openssl_error, detail, sizeof(detail));
+                            *error += " openssl=" + std::string(detail);
+                        }
+                        *error += " bytes=" + std::to_string(payload.size());
+                        *error += " first=" + std::to_string(payload.front());
+                        ngtcp2_pkt_hd header{};
+                        const auto header_size = ngtcp2_pkt_decode_hd_long(
+                            &header, payload.data(), payload.size());
+                        if (header_size >= 0)
+                            *error += " long_type=" + std::to_string(static_cast<unsigned>(header.type)) +
+                                " dcid_len=" + std::to_string(header.dcid.datalen) +
+                                " scid_len=" + std::to_string(header.scid.datalen);
+                    }
+                    QuicUtils::log("read_failed", (error ? *error : "") +
+                        " bytes=" + std::to_string(payload.size()) +
+                        " peer=" + peer.get_ip() + ":" + std::to_string(peer.get_port()));
+                    return PollResult::failed;
+                }
+                if (state_ != State::connected && ngtcp2_conn_get_handshake_completed2(conn_)) [[unlikely]] {
+                    if (!handshake_completed()) {
+                        if (error)
+                            *error = "QUIC TLS ALPN negotiation failed";
+                        state_ = State::failed;
+                        phase_ = ConnectionPhase::failed;
+                        return PollResult::failed;
+                    }
+                    state_ = State::connected;
+                    phase_ = ConnectionPhase::established;
+                }
+            } else {
+                packet.assign(receive_buffer_.data(), receive_buffer_.data() + received);
+            }
+        }
+        if (conn_) {
+            auto remote = any_received ? (last_peer.is_ipv6() ?
+                QuicUtils::make_ipv4_addr(last_peer.get_ip(), static_cast<uint16_t>(last_peer.get_port())) : last_peer.to_ipv4_address()) : remote_addr_;
+            ngtcp2_path path = any_received ? QuicUtils::make_path(local_addr_, remote, this) : path_;
+            const auto &target = any_received ? last_peer : remote_address_;
+            return QuicUtils::flush_poll_response(conn_, &path, *socket_, target, outbox_, &packet,
+                                                  !any_received, "client", error);
+        }
+        return any_received ? PollResult::received : PollResult::idle;
+#else
         InetAddress peer;
         const int received = options_.external_receive ? -1 : measure<TimingStage::udp_recv>([&] {
             return socket_->receive(receive_buffer_.data(), receive_buffer_.size(), peer);
         });
-#if YUAN_QUIC_BACKEND_READY
-        // Empty UDP datagrams are not an end-of-stream signal.
-        if (received <= 0 && conn_)
-            return QuicUtils::flush_poll_response(conn_, &path_, *socket_, remote_address_, outbox_, &packet,
-                                                  true, "client", error);
-#endif
         if (received <= 0)
             return PollResult::idle;
         return process_datagram({receive_buffer_.data(), static_cast<std::size_t>(received)}, peer, &packet, error);
+#endif
     }
 
     PollResult ClientTransport::input_datagram(const UdpDatagram &datagram, std::string *error)
@@ -566,6 +640,7 @@ namespace yuan::net::quic
         ngtcp2_settings settings{};
         ngtcp2_settings_default(&settings);
         settings.initial_ts = QuicUtils::now_ns();
+        settings.ack_thresh = 10;
         ngtcp2_transport_params params = QuicUtils::default_transport_params();
         if (options_.p2p_mode) {
             params.initial_max_streams_bidi = 1024;
