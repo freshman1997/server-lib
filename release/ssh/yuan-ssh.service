@@ -1,0 +1,20 @@
+[Unit]
+Description=Yuan SSH server for VS Code Remote-SSH
+After=network.target
+
+[Service]
+Type=simple
+User=vscode-ssh
+Group=vscode-ssh
+WorkingDirectory=/opt/yuan-ssh
+ExecStart=/opt/yuan-ssh/release_ssh_server --config /etc/yuan-ssh/config.json
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=false
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

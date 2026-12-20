@@ -43,6 +43,21 @@ namespace yuan::net::ssh
             return SshAuthResult::FAILURE;
         }
 
+        // Return false when a handler deliberately owns the authentication
+        // decision for this request.  The protocol's built-in method is only
+        // consulted when this returns true and the handler returned FAILURE.
+        virtual bool allow_builtin_auth_fallback(SshSession *session,
+                                                  const std::string &username,
+                                                  const std::string &method,
+                                                  const SshAuthCredentials &credentials) const
+        {
+            (void)session;
+            (void)username;
+            (void)method;
+            (void)credentials;
+            return true;
+        }
+
         virtual bool on_channel_open(SshSession *session,
                                      const std::string &channel_type,
                                      SshChannel *channel)

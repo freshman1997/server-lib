@@ -9,6 +9,7 @@ namespace yuan::net::ssh
 {
     struct SshServerConfig
     {
+        std::string bind_address = "0.0.0.0";
         uint16_t port = 22;
         std::vector<std::string> host_key_paths;
         std::vector<std::string> host_key_algorithms = {

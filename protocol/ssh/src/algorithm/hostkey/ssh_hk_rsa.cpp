@@ -118,8 +118,14 @@ namespace yuan::net::ssh
 
                 BIGNUM *n = nullptr;
                 BIGNUM *e = nullptr;
-                EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_N, &n);
-                EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_E, &e);
+                if (EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_N, &n) != 1 ||
+                    EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_E, &e) != 1 ||
+                    !n || !e) {
+                    BN_free(n);
+                    BN_free(e);
+                    EVP_PKEY_free(pkey);
+                    return false;
+                }
 
                 modulus_.resize(BN_num_bytes(n));
                 BN_bn2bin(n, modulus_.data());
@@ -147,8 +153,14 @@ namespace yuan::net::ssh
                 if (pkey) {
                     BIGNUM *n = nullptr;
                     BIGNUM *e = nullptr;
-                    EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_N, &n);
-                    EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_E, &e);
+                    if (EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_N, &n) != 1 ||
+                        EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_E, &e) != 1 ||
+                        !n || !e) {
+                        BN_free(n);
+                        BN_free(e);
+                        EVP_PKEY_free(pkey);
+                        return false;
+                    }
 
                     modulus_.resize(BN_num_bytes(n));
                     BN_bn2bin(n, modulus_.data());

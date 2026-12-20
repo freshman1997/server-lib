@@ -6,6 +6,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include "ssh_child_fds.h"
+
+#include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -17,6 +20,9 @@
 #include <chrono>
 #include <cstring>
 #include <cstdio>
+#ifndef _WIN32
+#include <pwd.h>
+#endif
 #include <thread>
 
 namespace yuan::net::ssh
@@ -29,7 +35,7 @@ namespace yuan::net::ssh
             shutdown();
         }
 
-        bool launch()
+        bool launch(const std::string &command = {})
         {
 #ifdef _WIN32
             return false;
@@ -44,6 +50,7 @@ namespace yuan::net::ssh
                 return false;
             }
 
+            const long open_fd_limit = sysconf(_SC_OPEN_MAX);
             const pid_t pid = fork();
             if (pid < 0) {
                 close_pair(stdin_pipe);
@@ -52,18 +59,33 @@ namespace yuan::net::ssh
                 return false;
             }
             if (pid == 0) {
+                (void)setpgid(0, 0);
                 (void)dup2(stdin_pipe[0], STDIN_FILENO);
                 (void)dup2(stdout_pipe[1], STDOUT_FILENO);
                 (void)dup2(stderr_pipe[1], STDERR_FILENO);
-                close_pair(stdin_pipe);
-                close_pair(stdout_pipe);
-                close_pair(stderr_pipe);
+                detail::close_inherited_fds(open_fd_limit);
                 const char *shell = std::getenv("SHELL");
                 if (!shell || !*shell) {
                     shell = "/bin/sh";
                 }
-                execl(shell, shell, nullptr);
-                execl("/bin/sh", "sh", nullptr);
+                if (const passwd *pw = getpwuid(getuid()); pw) {
+                    if (pw->pw_name && *pw->pw_name != '\0') {
+                        setenv("USER", pw->pw_name, 1);
+                        setenv("LOGNAME", pw->pw_name, 1);
+                    }
+                    if (pw->pw_dir && *pw->pw_dir != '\0') {
+                        setenv("HOME", pw->pw_dir, 1);
+                        (void)chdir(pw->pw_dir);
+                    }
+                }
+                setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
+                if (command.empty()) {
+                    execl(shell, shell, nullptr);
+                    execl("/bin/sh", "sh", nullptr);
+                } else {
+                    execl(shell, shell, "-c", command.c_str(), static_cast<char *>(nullptr));
+                    execl("/bin/sh", "sh", "-c", command.c_str(), static_cast<char *>(nullptr));
+                }
                 _exit(127);
             }
 
@@ -184,15 +206,33 @@ namespace yuan::net::ssh
         void shutdown()
         {
 #ifndef _WIN32
+            if (child_pid_ > 0) {
+                (void)kill(-child_pid_, SIGTERM);
+                (void)kill(child_pid_, SIGTERM);
+                int status = 0;
+                bool exited = false;
+                for (int i = 0; i < 20; ++i) {
+                    const pid_t rc = waitpid(child_pid_, &status, WNOHANG);
+                    if (rc == child_pid_) {
+                        exited = true;
+                        break;
+                    }
+                    if (rc < 0 && errno == ECHILD) {
+                        exited = true;
+                        break;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                if (!exited) {
+                    (void)kill(-child_pid_, SIGKILL);
+                    (void)kill(child_pid_, SIGKILL);
+                    (void)waitpid(child_pid_, &status, 0);
+                }
+                child_pid_ = -1;
+            }
             close_fd(stdin_fd_);
             close_fd(stdout_fd_);
             close_fd(stderr_fd_);
-            if (child_pid_ > 0) {
-                kill(child_pid_, SIGTERM);
-                int status = 0;
-                (void)waitpid(child_pid_, &status, 0);
-                child_pid_ = -1;
-            }
 #endif
         }
 
@@ -724,22 +764,12 @@ namespace yuan::net::ssh
             return;
         }
 
-        std::vector<uint8_t> normalized;
-        normalized.reserve(msg.data.size());
-        for (size_t i = 0; i < msg.data.size(); ++i) {
-            const uint8_t ch = msg.data[i];
-            if (ch == '\r') {
-                if (i + 1 < msg.data.size() && msg.data[i + 1] == '\n') {
-                    ++i;
-                }
-                normalized.push_back('\n');
-            } else {
-                normalized.push_back(ch);
-            }
-        }
-
-        const uint8_t *input = normalized.data();
-        size_t remaining = normalized.size();
+        // SSH terminal data is byte-transparent.  In particular, tmux runs
+        // its input side in raw mode and uses CR (0x0d) for Enter in its
+        // chooser.  Converting CR to LF here makes Ctrl-b w followed by Enter
+        // fail on Windows OpenSSH clients.
+        const uint8_t *input = msg.data.data();
+        size_t remaining = msg.data.size();
         while (remaining > 0) {
             size_t written = 0;
             if (!process->write_input(input, remaining, &written) || written == 0) {
@@ -778,6 +808,22 @@ namespace yuan::net::ssh
             channel = resolve_recipient_channel(conn_mgr_, msg.recipient_channel);
         }
         if (!channel) {
+            return;
+        }
+        const uint32_t channel_id = channel->remote_id();
+        SshPtyProcess *pty = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(pty_mutex_);
+            auto it = pty_processes_.find(channel_id);
+            if (it != pty_processes_.end() && it->second) {
+                pty = &*it->second;
+            }
+        }
+        if (pty) {
+            // CHANNEL_EOF closes the client's input direction.  For a PTY,
+            // inject the terminal's VEOF byte so canonical-mode programs see
+            // Ctrl-D semantics instead of waiting forever for stdin.
+            (void)pty->send_eof();
             return;
         }
         std::lock_guard<std::mutex> lock(pty_mutex_);
@@ -994,6 +1040,15 @@ namespace yuan::net::ssh
         session_->enqueue_outgoing(conn_mgr_->build_channel_close(channel->remote_id()));
         return;
 #endif
+
+        if (!terminal_state.has_pty_request) {
+            auto process = std::make_unique<SshNonPtyShellProcess>();
+            if (process->launch(terminal_state.exec_command)) {
+                std::lock_guard<std::mutex> lock(pty_mutex_);
+                shell_processes_[channel->remote_id()] = std::move(process);
+            }
+            return;
+        }
 
         auto pty = std::make_unique<SshPtyProcess>();
         std::string err;

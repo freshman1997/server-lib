@@ -46,6 +46,7 @@ namespace yuan::net::ssh
                           bool interactive,
                           std::string *error_message = nullptr);
         bool write_input(const uint8_t *data, size_t len, size_t *written = nullptr);
+        bool send_eof();
         bool read_output(std::vector<uint8_t> *out, size_t max_bytes = 64 * 1024);
         bool resize_terminal(uint32_t width,
                              uint32_t height,

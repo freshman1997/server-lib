@@ -69,10 +69,19 @@ if (YUAN_ENABLE_TRACY)
     target_link_libraries(CoreRuntime PUBLIC Tracy::TracyClient)
 endif()
 
-target_link_directories(CoreRuntime PUBLIC ../../third_party/openssl-3.5.6)
-
 if (UNIX OR APPLE)
-    target_link_libraries(CoreRuntime PUBLIC CoreBase kcp ssl crypto dl -pthread Logger)
+    if (YUAN_GLOBAL_STATIC_LINK AND
+        EXISTS "${YUAN_OPENSSL_ROOT}/lib/libssl.a" AND
+        EXISTS "${YUAN_OPENSSL_ROOT}/lib/libcrypto.a")
+        target_link_libraries(CoreRuntime PUBLIC
+            CoreBase kcp
+            "${YUAN_OPENSSL_ROOT}/lib/libssl.a"
+            "${YUAN_OPENSSL_ROOT}/lib/libcrypto.a"
+            dl -pthread Logger)
+    else()
+        target_link_directories(CoreRuntime PUBLIC "${YUAN_OPENSSL_ROOT}")
+        target_link_libraries(CoreRuntime PUBLIC CoreBase kcp ssl crypto dl -pthread Logger)
+    endif()
 elseif (MINGW)
     target_link_libraries(CoreRuntime PUBLIC CoreBase kcp ssl crypto ws2_32 crypt32 Logger)
 elseif (WIN32)
@@ -82,6 +91,6 @@ endif()
 target_include_directories(CoreRuntime PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../../third_party/kcp>"
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../../third_party/openssl-3.5.6/include>"
+    "$<BUILD_INTERFACE:${YUAN_OPENSSL_ROOT}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
 )

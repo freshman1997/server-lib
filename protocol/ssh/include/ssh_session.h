@@ -11,7 +11,7 @@
 #include "base/buffer/byte_buffer.h"
 #include "coroutine/runtime_view.h"
 #include "net/connection/connection.h"
-#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -289,9 +289,16 @@ namespace yuan::net::ssh
         bool session_limit_reached(uint32_t max_sessions) const;
 
     private:
+        friend class SshServer;
+
+        static bool request_close(const std::shared_ptr<SshSession> &session);
+        std::shared_ptr<SshSession> open_session(SshServer *server, uint32_t max_sessions);
+        void request_close_all();
+        void wait_until_empty();
         mutable std::mutex mutex_;
-        std::unordered_map<uint64_t, std::unique_ptr<SshSession> > sessions_;
-        std::atomic<uint64_t> next_session_id_{ 1 };
+        std::condition_variable sessions_changed_;
+        std::unordered_map<uint64_t, std::shared_ptr<SshSession>> sessions_;
+        uint64_t next_session_id_ = 1;
     };
 }
 

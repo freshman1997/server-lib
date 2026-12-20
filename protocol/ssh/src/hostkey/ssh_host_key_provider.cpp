@@ -10,6 +10,10 @@
 #include <filesystem>
 #include <fstream>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 namespace yuan::net::ssh
 {
     std::unique_ptr<SshHostKeyAlgorithm> create_host_key_ed25519();
@@ -145,6 +149,39 @@ namespace yuan::net::ssh
         if (!pkey)
             return false;
 
+        // The release server generates an Ed25519 key regardless of the
+        // configured filename.  Do not infer the key type solely from that
+        // filename: deployments commonly use names such as "hostkey".
+        // OpenSSL has already parsed the key, so use its type as the source
+        // of truth before handing it to an algorithm implementation.
+        if (EVP_PKEY_is_a(pkey, "ED25519") == 1) {
+            type = SshHostKeyType::ED25519;
+        } else if (EVP_PKEY_is_a(pkey, "RSA") == 1) {
+            type = SshHostKeyType::RSA;
+        } else if (EVP_PKEY_is_a(pkey, "EC") == 1) {
+            char group_name[32] = {};
+            size_t group_name_len = 0;
+            if (EVP_PKEY_get_utf8_string_param(pkey,
+                                               OSSL_PKEY_PARAM_GROUP_NAME,
+                                               group_name,
+                                               sizeof(group_name),
+                                               &group_name_len) != 1) {
+                EVP_PKEY_free(pkey);
+                return false;
+            }
+            const std::string group(group_name, group_name_len);
+            if (group == "prime256v1") {
+                type = SshHostKeyType::ECDSA_P256;
+            } else if (group == "secp384r1") {
+                type = SshHostKeyType::ECDSA_P384;
+            } else if (group == "secp521r1") {
+                type = SshHostKeyType::ECDSA_P521;
+            } else {
+                EVP_PKEY_free(pkey);
+                return false;
+            }
+        }
+
         std::vector<uint8_t> priv_der;
         uint8_t *der_ptr = nullptr;
         int der_len = i2d_PrivateKey(pkey, &der_ptr);
@@ -246,6 +283,11 @@ namespace yuan::net::ssh
         const bool wrote_key = PEM_write_bio_PrivateKey(bio, pkey, nullptr, nullptr, 0, nullptr, nullptr) == 1;
         BIO_free(bio);
         EVP_PKEY_free(pkey);
+#ifndef _WIN32
+        if (wrote_key) {
+            (void)::chmod(path.c_str(), S_IRUSR | S_IWUSR);
+        }
+#endif
         return wrote_key;
     }
 

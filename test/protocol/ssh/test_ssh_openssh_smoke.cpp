@@ -1,6 +1,7 @@
 #include "ssh.h"
 
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -9,6 +10,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef __linux__
+#include <sys/wait.h>
+#endif
 
 using namespace yuan::net::ssh;
 
@@ -85,6 +90,15 @@ namespace
     {
         return std::system(command.c_str());
     }
+
+#ifndef _WIN32
+    bool file_contains(const std::filesystem::path &path, const std::string &text)
+    {
+        std::ifstream input(path, std::ios::binary);
+        const std::string contents((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        return contents.find(text) != std::string::npos;
+    }
+#endif
 
     std::string shell_quote(const std::string & value)
     {
@@ -239,6 +253,10 @@ int main()
     const auto downloaded = smoke_dir / "downloaded.txt";
     const auto exec_output = smoke_dir / "exec_output.txt";
     const auto shell_output = smoke_dir / "shell_output.txt";
+#ifdef __linux__
+    const auto interrupted_output = smoke_dir / "interrupted_shell.txt";
+    const auto shutdown_output = smoke_dir / "shutdown_shell.txt";
+#endif
     const auto ssh_probe_log = smoke_dir / "ssh_probe.log";
     const auto ssh_vscode_probe_log = smoke_dir / "ssh_vscode_probe.log";
     const auto sftp_root = smoke_dir / "root";
@@ -410,6 +428,10 @@ int main()
             }
 
             int ssh_interactive_status = 0;
+#ifdef __linux__
+            bool reconnect_passed = true;
+            bool shutdown_passed = true;
+#endif
             if (run_interactive) {
 #ifdef _WIN32
                 const std::string ssh_interactive_cmd =
@@ -419,15 +441,45 @@ int main()
                     " -p " + std::to_string(port) +
                     " demo@127.0.0.1 exit > " + shell_quote(shell_output.string()) + " 2>nul";
 #else
-                const std::string ssh_interactive_cmd =
+                const std::string ssh_shell =
                     "ssh -tt -oStrictHostKeyChecking=no -oUserKnownHostsFile=" + shell_quote(known_hosts.string()) +
                     " -oPreferredAuthentications=publickey -oPubkeyAuthentication=yes -oBatchMode=yes" +
                     " -oConnectTimeout=5 -oConnectionAttempts=1 -oServerAliveInterval=1 -oServerAliveCountMax=2" +
                     " -i " + shell_quote(user_key.string()) +
                     " -p " + std::to_string(port) +
-                    " demo@127.0.0.1 exit > " + shell_quote(shell_output.string()) + " 2>/dev/null";
+                    " demo@127.0.0.1";
+                const std::string input = "printf '%s\\r' '' " + shell_quote("printf 'pty-%s\\n' input-ok");
+                const std::string ssh_interactive_cmd = "{ sleep 1; " + input + " 'exit'; } | " +
+                    ssh_shell + " > " + shell_quote(shell_output.string()) + " 2>&1";
+#ifdef __linux__
+                // Kill the local client while the remote shell is still active.
+                const std::string interrupted_cmd = input + " | timeout --signal=KILL 2s " + ssh_shell +
+                    " > " + shell_quote(interrupted_output.string()) + " 2>&1";
+                const int interrupted = run_command(interrupted_cmd);
+                reconnect_passed = interrupted >= 0 &&
+                    ((WIFSIGNALED(interrupted) && WTERMSIG(interrupted) == SIGKILL) ||
+                     (WIFEXITED(interrupted) && WEXITSTATUS(interrupted) == 128 + SIGKILL)) &&
+                    file_contains(interrupted_output, "pty-input-ok");
+#endif
 #endif
                 ssh_interactive_status = run_command(ssh_interactive_cmd);
+
+#ifdef __linux__
+                // Exercise stop() while a PTY watch and a socket read are live.
+                const std::string shutdown_cmd = input + " | timeout 8s " + ssh_shell +
+                    " > " + shell_quote(shutdown_output.string()) + " 2>&1";
+                int shutdown_status = -1;
+                std::thread client_thread([&]() { shutdown_status = run_command(shutdown_cmd); });
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+                while (!file_contains(shutdown_output, "pty-input-ok") && std::chrono::steady_clock::now() < deadline) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+                const bool shell_was_active = file_contains(shutdown_output, "pty-input-ok");
+                server->stop();
+                client_thread.join();
+                shutdown_passed = shell_was_active && shutdown_status >= 0 && WIFEXITED(shutdown_status) &&
+                    WEXITSTATUS(shutdown_status) == 255 && server->session_manager().session_count() == 0;
+#endif
             }
 
             server->stop();
@@ -449,6 +501,20 @@ int main()
                 std::cerr << "ssh interactive smoke command failed with exit code " << ssh_interactive_status << std::endl;
                 return 1;
             }
+
+#ifndef _WIN32
+            if (run_interactive && !file_contains(shell_output, "pty-input-ok")) {
+                std::cerr << "ssh interactive smoke did not execute PTY input: " << shell_output << std::endl;
+                return 1;
+            }
+#endif
+#ifdef __linux__
+            if (!reconnect_passed || !shutdown_passed) {
+                std::cerr << "ssh PTY lifecycle check failed: reconnect=" << reconnect_passed
+                          << " shutdown=" << shutdown_passed << "; logs: " << smoke_dir << std::endl;
+                return 1;
+            }
+#endif
 
             if (run_interactive && ssh_probe_status != 0) {
                 std::ifstream probe_err_file(ssh_probe_log, std::ios::binary);

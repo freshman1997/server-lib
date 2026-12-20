@@ -46,6 +46,11 @@ if(BUILD_TESTING)
         LABELS "ssh;integration;smoke"
         TIMEOUT 180
     )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND YUAN_ENABLE_SSH_SFTP)
+        set_tests_properties(ssh_openssh_smoke PROPERTIES
+            ENVIRONMENT "YUAN_RUN_OPENSSH_SMOKE=1;YUAN_RUN_OPENSSH_INTERACTIVE_SMOKE=1"
+        )
+    endif()
 
     set_tests_properties(ssh_release_cli_smoke PROPERTIES
         LABELS "ssh;integration;smoke"

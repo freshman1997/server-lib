@@ -14,6 +14,29 @@
 #ifdef _WIN32
 #include <io.h>
 #else
+#include <fcntl.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#include <sys/stat.h>
+#ifndef O_PATH
+#define O_PATH 010000000
+#endif
+#ifndef RESOLVE_BENEATH
+#define RESOLVE_BENEATH 0x08
+#endif
+#ifndef RESOLVE_NO_MAGICLINKS
+#define RESOLVE_NO_MAGICLINKS 0x02
+#endif
+#ifndef RESOLVE_NO_SYMLINKS
+#define RESOLVE_NO_SYMLINKS 0x04
+#endif
+        struct yuan_open_how
+        {
+            uint64_t flags;
+            uint64_t mode;
+            uint64_t resolve;
+        };
+#endif
 #include <sys/types.h>
 #include <unistd.h>
 #endif
@@ -210,6 +233,53 @@ namespace yuan::net::ssh
             result.status = SftpStatus::SSH_FX_OK;
             return result;
         }
+
+#if defined(__linux__)
+        std::string relative_sftp_path(const std::string &path)
+        {
+            if (path.empty()) {
+                return {};
+            }
+            const std::string normalized = path.front() == '/' ? path : "/" + path;
+            const auto lexical = FsPath(normalized).lexically_normal();
+            std::string relative;
+            for (const auto &part : lexical) {
+                if (part == "/" || part == ".") {
+                    continue;
+                }
+                if (part == "..") {
+                    return {};
+                }
+                if (!relative.empty()) {
+                    relative.push_back('/');
+                }
+                relative += part.string();
+            }
+            return relative;
+        }
+
+        int open_secure_at_root(int root_fd, const std::string &relative, int flags, mode_t mode)
+        {
+            if (root_fd < 0 || relative.empty()) {
+                errno = EINVAL;
+                return -1;
+            }
+            struct yuan_open_how how{};
+            how.flags = static_cast<uint64_t>(flags);
+            how.mode = static_cast<uint64_t>(mode);
+            how.resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_SYMLINKS;
+#if defined(SYS_openat2)
+            return static_cast<int>(::syscall(SYS_openat2, root_fd, relative.c_str(), &how, sizeof(how)));
+#elif defined(__NR_openat2)
+            return static_cast<int>(::syscall(__NR_openat2, root_fd, relative.c_str(), &how, sizeof(how)));
+#elif defined(__x86_64__)
+            return static_cast<int>(::syscall(437, root_fd, relative.c_str(), &how, sizeof(how)));
+#else
+            errno = ENOSYS;
+            return -1;
+#endif
+        }
+#endif
     }
 
     SshLocalFileSystem::SshLocalFileSystem(const std::string & root_dir)
@@ -222,6 +292,9 @@ namespace yuan::net::ssh
             root_dir_ = "/";
 #endif
         }
+#if defined(__linux__)
+        root_fd_ = ::open(normalized_root_path().c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+#endif
     }
 
     SshLocalFileSystem::~SshLocalFileSystem()
@@ -233,14 +306,20 @@ namespace yuan::net::ssh
         }
         file_handles_.clear();
         dir_handles_.clear();
+#if defined(__linux__)
+        if (root_fd_ >= 0) {
+            ::close(root_fd_);
+            root_fd_ = -1;
+        }
+#endif
     }
 
     std::filesystem::path SshLocalFileSystem::normalized_root_path() const
     {
         std::error_code ec;
-        auto root = std::filesystem::absolute(FsPath(root_dir_), ec);
+        auto root = std::filesystem::weakly_canonical(FsPath(root_dir_), ec);
         if (ec) {
-            root = FsPath(root_dir_);
+            root = std::filesystem::absolute(FsPath(root_dir_), ec);
         }
         root = root.lexically_normal();
         return root;
@@ -274,10 +353,15 @@ namespace yuan::net::ssh
         }
 
         const auto candidate = (root / relative).lexically_normal();
+        std::error_code canonical_ec;
+        const auto canonical_candidate = std::filesystem::weakly_canonical(candidate, canonical_ec);
+        if (canonical_ec) {
+            return "";
+        }
 
         auto root_it = root.begin();
-        auto cand_it = candidate.begin();
-        for (; root_it != root.end() && cand_it != candidate.end(); ++root_it, ++cand_it) {
+        auto cand_it = canonical_candidate.begin();
+        for (; root_it != root.end() && cand_it != canonical_candidate.end(); ++root_it, ++cand_it) {
             if (*root_it != *cand_it) {
                 return "";
             }
@@ -377,6 +461,64 @@ namespace yuan::net::ssh
         const bool want_create = (pflags & static_cast<uint32_t>(SftpOpenFlags::SSH_FXF_CREAT)) != 0;
         const bool want_trunc = (pflags & static_cast<uint32_t>(SftpOpenFlags::SSH_FXF_TRUNC)) != 0;
         const bool want_excl = (pflags & static_cast<uint32_t>(SftpOpenFlags::SSH_FXF_EXCL)) != 0;
+
+#if defined(__linux__)
+        if (root_fd_ >= 0) {
+            const auto relative = relative_sftp_path(path);
+            if (relative.empty()) {
+                result.status = SftpStatus::SSH_FX_INVALID_FILENAME;
+                result.status_message = "Invalid path";
+                return result;
+            }
+
+            int flags = O_CLOEXEC;
+            if (want_read && want_write) {
+                flags |= O_RDWR;
+            } else if (want_write) {
+                flags |= O_WRONLY;
+            } else {
+                flags |= O_RDONLY;
+            }
+            if (want_append) flags |= O_APPEND;
+            if (want_create) flags |= O_CREAT;
+            if (want_excl) flags |= O_EXCL;
+            if (want_trunc) flags |= O_TRUNC;
+
+            const int fd = open_secure_at_root(root_fd_, relative, flags, 0666);
+            if (fd < 0) {
+                const int err = last_fs_error();
+                if (err == ENOSYS || err == EINVAL) {
+                    // openat2 is unavailable on older Linux kernels.  Keep
+                    // the existing canonical-path implementation as a
+                    // compatibility fallback rather than making SFTP
+                    // unusable on those systems.
+                    ::close(root_fd_);
+                    root_fd_ = -1;
+                } else {
+                    result.status = errno_to_status(err);
+                    result.status_message = yuan::platform::DescribeNativeError(err);
+                    return result;
+                }
+            } else {
+                const char *mode = want_write ? (want_read ? "r+b" : "wb") : "rb";
+                std::FILE *file = ::fdopen(fd, mode);
+                if (!file) {
+                    const int err = last_fs_error();
+                    ::close(fd);
+                    result.status = errno_to_status(err);
+                    result.status_message = yuan::platform::DescribeNativeError(err);
+                    return result;
+                }
+
+                const auto handle = handle_id_to_string(next_handle_id_++);
+                file_handles_[handle] = FileHandleState{ file, FsPath(resolve_path(path)), want_append };
+                result.success = true;
+                result.handle = handle;
+                result.status = SftpStatus::SSH_FX_OK;
+                return result;
+            }
+        }
+#endif
 
         std::error_code ec;
         const bool exists = std::filesystem::exists(fs_path, ec);

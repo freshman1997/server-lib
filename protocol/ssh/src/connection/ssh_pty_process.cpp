@@ -9,6 +9,8 @@
 #include <string_view>
 
 #if !defined(_WIN32)
+#include "ssh_child_fds.h"
+
 #include <fcntl.h>
 #include <cstdlib>
 #include <poll.h>
@@ -661,6 +663,7 @@ namespace yuan::net::ssh
             return false;
         }
 
+        const long open_fd_limit = sysconf(_SC_OPEN_MAX);
         const int pid = fork();
         if (pid < 0) {
             const int err = yuan::platform::GetLastSystemError();
@@ -676,12 +679,7 @@ namespace yuan::net::ssh
             dup2(backend_.slave_fd(), STDOUT_FILENO);
             dup2(backend_.slave_fd(), STDERR_FILENO);
             tcsetpgrp(STDIN_FILENO, getpgrp());
-            if (backend_.master_fd() >= 0) {
-                close(backend_.master_fd());
-            }
-            if (backend_.slave_fd() > STDERR_FILENO) {
-                close(backend_.slave_fd());
-            }
+            detail::close_inherited_fds(open_fd_limit);
 
             apply_environment(spec_);
 
@@ -779,6 +777,27 @@ namespace yuan::net::ssh
             *written = total_written;
         }
         return total_written > 0;
+#endif
+    }
+
+    bool SshPtyProcess::send_eof()
+    {
+#if defined(_WIN32)
+        return false;
+#else
+        if (!ready()) {
+            return false;
+        }
+        struct termios term{};
+        if (tcgetattr(backend_.master_fd(), &term) != 0) {
+            return false;
+        }
+        if (term.c_cc[VEOF] == _POSIX_VDISABLE) {
+            return true;
+        }
+        const uint8_t eof = static_cast<uint8_t>(term.c_cc[VEOF]);
+        size_t written = 0;
+        return write_input(&eof, 1, &written) && written == 1;
 #endif
     }
 

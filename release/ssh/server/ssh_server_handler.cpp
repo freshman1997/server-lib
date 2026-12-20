@@ -4,69 +4,9 @@
 #include "net/socket/socket.h"
 #include "ssh_server.h"
 
-#include <array>
-#include <cstdio>
-#include <cstring>
 #include <utility>
-
-#ifndef _WIN32
-#include <sys/wait.h>
-#endif
-
 namespace yuan::release_ssh
 {
-    namespace
-    {
-        struct CommandCaptureResult
-        {
-            std::vector<uint8_t> output;
-            uint32_t exit_status = 127;
-        };
-
-        CommandCaptureResult run_command_capture(const std::string &command)
-        {
-            CommandCaptureResult result;
-            if (command.empty()) {
-                result.exit_status = 0;
-                return result;
-            }
-
-#ifdef _WIN32
-            FILE *pipe = _popen((command + " 2>&1").c_str(), "rb");
-#else
-            FILE *pipe = popen((command + " 2>&1").c_str(), "r");
-#endif
-            if (!pipe) {
-                const char *message = "failed to start command\n";
-                result.output.assign(message, message + std::strlen(message));
-                return result;
-            }
-
-            std::array<char, 4096> buffer{};
-            while (true) {
-                const size_t n = std::fread(buffer.data(), 1, buffer.size(), pipe);
-                if (n > 0) {
-                    result.output.insert(result.output.end(), buffer.begin(), buffer.begin() + n);
-                }
-                if (n < buffer.size()) {
-                    if (std::feof(pipe) != 0 || std::ferror(pipe) != 0) {
-                        break;
-                    }
-                }
-            }
-
-#ifdef _WIN32
-            const int status = _pclose(pipe);
-            result.exit_status = status >= 0 ? static_cast<uint32_t>(status) : 127;
-#else
-            const int status = pclose(pipe);
-            if (status >= 0 && WIFEXITED(status)) {
-                result.exit_status = static_cast<uint32_t>(WEXITSTATUS(status));
-            }
-#endif
-            return result;
-        }
-    }
 
     StaticCredentialSshHandler::StaticCredentialSshHandler(std::string username,
                                                            std::string password,
@@ -85,12 +25,32 @@ namespace yuan::release_ssh
         const std::string &method,
         const yuan::net::ssh::SshAuthCredentials &credentials)
     {
-        if (method != "password" || !enable_password_auth_ || username != username_) {
+        if (username != username_) {
+            return yuan::net::ssh::SshAuthResult::FAILURE;
+        }
+        if (method != "password" || !enable_password_auth_) {
             return yuan::net::ssh::SshAuthResult::FAILURE;
         }
         return credentials.password == password_
                    ? yuan::net::ssh::SshAuthResult::SUCCESS
                    : yuan::net::ssh::SshAuthResult::FAILURE;
+    }
+
+    bool StaticCredentialSshHandler::allow_builtin_auth_fallback(
+        yuan::net::ssh::SshSession *,
+        const std::string &username,
+        const std::string &method,
+        const yuan::net::ssh::SshAuthCredentials &) const
+    {
+        // Public keys are checked by the protocol layer against
+        // authorized_keys, but the SSH login name still has to match the
+        // release account.  Without this guard a valid key could log in as
+        // an arbitrary SSH username because the generic key verifier does
+        // not own application account policy.
+        if (method == "publickey") {
+            return username == username_;
+        }
+        return true;
     }
 
     bool StaticCredentialSshHandler::on_channel_open(yuan::net::ssh::SshSession *,
@@ -134,22 +94,12 @@ namespace yuan::release_ssh
 
     bool StaticCredentialSshHandler::on_exec_request(yuan::net::ssh::SshSession *session,
                                                      yuan::net::ssh::SshChannel *channel,
-                                                     const std::string &command)
+                                                     const std::string &)
     {
-        if (!session || !channel) {
-            return false;
-        }
-
-        auto result = run_command_capture(command);
-        if (!result.output.empty()) {
-            session->enqueue_outgoing(
-                session->connection_manager().build_channel_data(channel->remote_id(), result.output));
-        }
-        session->enqueue_outgoing(
-            session->connection_manager().build_channel_exit_status(channel->remote_id(), result.exit_status));
-        session->enqueue_outgoing(session->connection_manager().build_channel_eof(channel->remote_id()));
-        session->enqueue_outgoing(session->connection_manager().build_channel_close(channel->remote_id()));
-        return true;
+        // Execution is launched by SshTerminalBridge after this callback.
+        // Blocking here with popen() would stop the event loop while a VS
+        // Code Server process is running.
+        return session != nullptr && channel != nullptr;
     }
 
     bool StaticCredentialSshHandler::on_env_request(yuan::net::ssh::SshSession *,
@@ -162,7 +112,7 @@ namespace yuan::release_ssh
 
     bool StaticCredentialSshHandler::enable_builtin_exec_bridge() const
     {
-        return false;
+        return true;
     }
 
     bool StaticCredentialSshHandler::on_global_request(yuan::net::ssh::SshSession *,

@@ -4,6 +4,7 @@
 #include "protocol/ssh_message_codec.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace yuan::net::ssh
 {
@@ -423,12 +424,18 @@ namespace yuan::net::ssh
 
     SshSession *SshSessionManager::create_session(SshServer * server)
     {
-        auto id = next_session_id_.fetch_add(1, std::memory_order_relaxed);
-        auto session = std::make_unique<SshSession>(id, server);
-        auto *ptr = (session).get();
+        return open_session(server, std::numeric_limits<uint32_t>::max()).get();
+    }
+
+    std::shared_ptr<SshSession> SshSessionManager::open_session(SshServer *server, uint32_t max_sessions)
+    {
         std::lock_guard<std::mutex> lock(mutex_);
-        sessions_.emplace(id, std::move(session));
-        return ptr;
+        if (sessions_.size() >= max_sessions) {
+            return {};
+        }
+        auto session = std::make_shared<SshSession>(next_session_id_++, server);
+        sessions_.emplace(session->session_id(), session);
+        return session;
     }
 
     SshSession *SshSessionManager::find_session(uint64_t session_id)
@@ -442,19 +449,59 @@ namespace yuan::net::ssh
     {
         std::lock_guard<std::mutex> lock(mutex_);
         sessions_.erase(session_id);
+        if (sessions_.empty()) {
+            sessions_changed_.notify_all();
+        }
     }
 
     void SshSessionManager::close_all()
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        for (auto & [
-                        id,
-                        session
-                    ] : sessions_) {
-            session->set_state(SshSession::State::disconnected);
-            session->connection_manager().close_all_channels();
+        // Preserve the public API's immediate removal from the registry.
+        decltype(sessions_) sessions;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            sessions.swap(sessions_);
+            sessions_changed_.notify_all();
         }
-        sessions_.clear();
+        for (const auto &entry : sessions) {
+            request_close(entry.second);
+        }
+    }
+
+    void SshSessionManager::request_close_all()
+    {
+        std::vector<std::shared_ptr<SshSession>> sessions;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            sessions.reserve(sessions_.size());
+            for (const auto &entry : sessions_) {
+                sessions.push_back(entry.second);
+            }
+        }
+        for (const auto &session : sessions) {
+            if (!request_close(session)) {
+                remove_session(session->session_id());
+            }
+        }
+    }
+
+    bool SshSessionManager::request_close(const std::shared_ptr<SshSession> &session)
+    {
+        if (auto connection = session->client_connection()) {
+            // Closing the transport wakes the coroutine, which tears down
+            // its own watches and channels on the owner loop.
+            connection->dispatch_in_owner_loop([connection]() { connection->abort(); });
+            return true;
+        }
+        session->set_state(SshSession::State::disconnected);
+        session->connection_manager().close_all_channels();
+        return false;
+    }
+
+    void SshSessionManager::wait_until_empty()
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        sessions_changed_.wait(lock, [this]() { return sessions_.empty(); });
     }
 
     uint32_t SshSessionManager::session_count() const

@@ -82,9 +82,11 @@ Enable local bootstrap integration test:
 
 - `YUAN_RUN_SSH_CLI_LOCAL=1`
 
-## VSCode Remote-SSH quick checklist (manual)
+## VS Code Remote-SSH quick checklist (manual)
 
-1. Ensure server supports publickey auth and interactive shell (`pty-req` + `shell`).
+1. Ensure the release server enables publickey auth, interactive shell,
+   SFTP, and `enable_port_forwarding`. VS Code starts a remote server with
+   `exec` and reaches its loopback port through SSH forwarding.
 2. Verify command probe works:
 
 ```bash
@@ -97,5 +99,20 @@ ssh -T -oBatchMode=yes -i /path/to/id_ed25519 user@host "echo VSCODE_PROBE_OK"
 ssh -tt -i /path/to/id_ed25519 user@host
 ```
 
-4. In VSCode, add the same host in SSH config and connect with Remote-SSH.
-5. Confirm remote server bootstrap command can start and terminal resize behaves correctly.
+4. Add the host to the OpenSSH config:
+
+```sshconfig
+Host yuan-linux-local
+    HostName 192.168.96.128
+    Port 22222
+    User vscode-ssh
+    IdentityFile ~/.ssh/id_rsa
+    IdentitiesOnly yes
+    PreferredAuthentications publickey
+    PubkeyAuthentication yes
+```
+
+5. In VS Code, run `Remote-SSH: Connect to Host...`.
+6. If the log reports `TCP port forwarding appears to be disabled`, set
+   `enable_port_forwarding` to `true`, restart the server, and reconnect.
+7. Confirm the bootstrap output contains `listeningOn==127.0.0.1:<port>==`.

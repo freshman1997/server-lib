@@ -180,6 +180,9 @@ namespace yuan::net::ssh
         std::unordered_map<std::string, FileHandleState> file_handles_;
         std::unordered_map<std::string, DirHandleState> dir_handles_;
         uint64_t next_handle_id_ = 0;
+#if defined(__linux__)
+        int root_fd_ = -1;
+#endif
     };
 }
 

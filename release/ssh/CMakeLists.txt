@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.12)
 project(release_ssh)
 
 set(RELEASE_SSH_OUTPUT_DIR "${CMAKE_BINARY_DIR}/release/ssh")
+set(YUAN_SSH_PACKAGE_FLAVOR "release" CACHE STRING "SSH release package flavor")
+set(RELEASE_SSH_PACKAGE_NAME "yuan-ssh-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}-${YUAN_SSH_PACKAGE_FLAVOR}")
+set(RELEASE_SSH_PACKAGE_DIR "${CMAKE_BINARY_DIR}/release/packages")
+set(RELEASE_SSH_PACKAGE_ROOT "${RELEASE_SSH_PACKAGE_DIR}/${RELEASE_SSH_PACKAGE_NAME}")
+set(RELEASE_SSH_ARCHIVE "${RELEASE_SSH_PACKAGE_DIR}/${RELEASE_SSH_PACKAGE_NAME}.tar.gz")
 
 add_executable(release_ssh_server
     ssh_server_main.cpp
@@ -47,9 +52,8 @@ if (WIN32)
     target_link_libraries(release_ssh_cli PUBLIC ws2_32)
 endif()
 
-add_custom_command(
-    TARGET release_ssh_server POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+add_custom_target(release_ssh_assets
+     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/config.json"
             "${RELEASE_SSH_OUTPUT_DIR}/config.json"
     COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -64,7 +68,36 @@ add_custom_command(
             "${CMAKE_CURRENT_SOURCE_DIR}/start.sh"
             "${RELEASE_SSH_OUTPUT_DIR}/start.sh"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/stop.sh"
-            "${RELEASE_SSH_OUTPUT_DIR}/stop.sh"
-    COMMENT "Copy release ssh default config"
+             "${CMAKE_CURRENT_SOURCE_DIR}/stop.sh"
+             "${RELEASE_SSH_OUTPUT_DIR}/stop.sh"
+     COMMAND ${CMAKE_COMMAND} -E copy_if_different
+             "${CMAKE_CURRENT_SOURCE_DIR}/yuan-ssh.service"
+             "${RELEASE_SSH_OUTPUT_DIR}/yuan-ssh.service"
+     COMMENT "Copy release ssh default config"
 )
+add_dependencies(release_ssh_server release_ssh_assets)
+
+add_custom_command(
+    OUTPUT "${RELEASE_SSH_ARCHIVE}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${RELEASE_SSH_PACKAGE_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "${RELEASE_SSH_PACKAGE_ROOT}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${RELEASE_SSH_PACKAGE_ROOT}/hostkey"
+    COMMAND ${CMAKE_COMMAND} -E copy "${RELEASE_SSH_OUTPUT_DIR}/release_ssh_server" "${RELEASE_SSH_PACKAGE_ROOT}/release_ssh_server"
+    COMMAND ${CMAKE_COMMAND} -E copy "${RELEASE_SSH_OUTPUT_DIR}/release_ssh_cli" "${RELEASE_SSH_PACKAGE_ROOT}/release_ssh_cli"
+    COMMAND ${CMAKE_COMMAND} -E copy "${RELEASE_SSH_OUTPUT_DIR}/config.json" "${RELEASE_SSH_PACKAGE_ROOT}/config.json"
+    COMMAND ${CMAKE_COMMAND} -E copy "${RELEASE_SSH_OUTPUT_DIR}/health_check.sh" "${RELEASE_SSH_PACKAGE_ROOT}/health_check.sh"
+    COMMAND ${CMAKE_COMMAND} -E copy "${RELEASE_SSH_OUTPUT_DIR}/start.sh" "${RELEASE_SSH_PACKAGE_ROOT}/start.sh"
+    COMMAND ${CMAKE_COMMAND} -E copy "${RELEASE_SSH_OUTPUT_DIR}/stop.sh" "${RELEASE_SSH_PACKAGE_ROOT}/stop.sh"
+    COMMAND ${CMAKE_COMMAND} -E copy "${RELEASE_SSH_OUTPUT_DIR}/yuan-ssh.service" "${RELEASE_SSH_PACKAGE_ROOT}/yuan-ssh.service"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "${RELEASE_SSH_PACKAGE_ROOT}/README.md"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/USER_DEPLOYMENT.md" "${RELEASE_SSH_PACKAGE_ROOT}/USER_DEPLOYMENT.md"
+    COMMAND ${CMAKE_COMMAND} -E copy "${RELEASE_SSH_OUTPUT_DIR}/hostkey/ssh_host_ed25519_key" "${RELEASE_SSH_PACKAGE_ROOT}/hostkey/ssh_host_ed25519_key"
+    COMMAND ${CMAKE_COMMAND} -E chdir "${RELEASE_SSH_PACKAGE_DIR}"
+            ${CMAKE_COMMAND} -E tar "cfvz" "${RELEASE_SSH_ARCHIVE}" --format=gnutar "${RELEASE_SSH_PACKAGE_NAME}"
+    DEPENDS release_ssh_server release_ssh_cli release_ssh_assets
+            "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+            "${CMAKE_CURRENT_SOURCE_DIR}/USER_DEPLOYMENT.md"
+    COMMENT "Create SSH deployment archive ${RELEASE_SSH_ARCHIVE}"
+)
+
+add_custom_target(release_ssh_package ALL DEPENDS "${RELEASE_SSH_ARCHIVE}")

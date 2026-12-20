@@ -12,12 +12,14 @@
 #include "transport/ssh_version_exchange.h"
 #include "transport/ssh_packet_codec.h"
 
+#include "base/scope_guard.h"
+#include "coroutine/completion_event.h"
 #include "event/event_loop.h"
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
-#include <functional>
 #include <iostream>
 #include <memory>
 #include <string_view>
@@ -65,6 +67,81 @@ namespace yuan::net::ssh
             }
             return SshHostKeyType::RSA;
         }
+
+        // The connection coroutine owns this object. Readiness callbacks can
+        // borrow it for one invocation but cannot keep the connection alive
+        // or access the coroutine frame after it exits.
+        class SessionOutput : public std::enable_shared_from_this<SessionOutput>
+        {
+        public:
+            SessionOutput(std::shared_ptr<SshSession> session, SshHandler &handler)
+                : session_(std::move(session)), handler_(handler)
+            {
+            }
+
+            void send(const ByteBuffer &buffer)
+            {
+                auto &transport = session_->transport();
+                auto packet = transport.encode_packet(
+                    reinterpret_cast<const uint8_t *>(buffer.read_ptr()), buffer.readable_bytes());
+                transport.increment_send_seq();
+                if (auto connection = session_->client_connection()) {
+                    connection->write_and_flush(packet);
+                }
+            }
+
+            void flush()
+            {
+                for (const auto &buffer : session_->drain_outgoing()) {
+                    send(buffer);
+                }
+            }
+
+            void refresh_pty_watch()
+            {
+                const auto loop = session_->runtime().event_loop();
+                const int fd = loop && session_->has_any_client_pty_processes()
+                                   ? session_->first_pty_master_fd() : -1;
+                if (pty_watch_.active() && fd == pty_watch_.fd()) {
+                    return;
+                }
+                pty_watch_.reset();
+                if (fd < 0) {
+                    return;
+                }
+                pty_watch_ = loop->watch_fd(fd, IoEvent::read, [weak = weak_from_this()](IoEvent) {
+                    if (auto output = weak.lock()) {
+                        output->on_pty_readable();
+                    }
+                });
+            }
+
+            bool terminal_readiness_registered() const
+            {
+                if (!pty_watch_.active()) {
+                    return false;
+                }
+                const auto fds = session_->terminal_output_fds();
+                return fds.size() == 1 && fds.front() == pty_watch_.fd();
+            }
+
+        private:
+            void on_pty_readable()
+            {
+                const auto connection = session_->client_connection();
+                if (!connection || !connection->is_connected() ||
+                    session_->state() == SshSession::State::disconnected) {
+                    return;
+                }
+                session_->pump_all_pty_once(&handler_);
+                flush();
+                refresh_pty_watch();
+            }
+
+            std::shared_ptr<SshSession> session_;
+            SshHandler &handler_;
+            FdWatch pty_watch_;
+        };
     }
 
     SshServer::SshServer()
@@ -116,11 +193,33 @@ namespace yuan::net::ssh
 
         bool loaded_host_key = false;
         for (const auto &path : config_.host_key_paths) {
+            // SshHostKeyProvider validates the PEM key and selects the
+            // algorithm from the parsed OpenSSL key type.  The filename is
+            // only a legacy hint and may be an arbitrary deployment name.
             loaded_host_key = host_key_provider_.load_key(path, infer_host_key_type(path)) || loaded_host_key;
         }
 
         if (!loaded_host_key && !config_.host_key_paths.empty()) {
             return false;
+        }
+
+        if (!config_.host_key_paths.empty()) {
+            const auto loaded_algorithms = host_key_provider_.supported_algorithm_names();
+            std::vector<std::string> usable_algorithms;
+            for (const auto &name : config_.host_key_algorithms) {
+                if (std::find(loaded_algorithms.begin(), loaded_algorithms.end(), name) != loaded_algorithms.end()) {
+                    usable_algorithms.push_back(name);
+                    continue;
+                }
+                if ((name == "ssh-rsa" || name == "rsa-sha2-256" || name == "rsa-sha2-512") &&
+                    std::find(loaded_algorithms.begin(), loaded_algorithms.end(), "rsa-sha2-512") != loaded_algorithms.end()) {
+                    usable_algorithms.push_back(name);
+                }
+            }
+            config_.host_key_algorithms = std::move(usable_algorithms);
+            if (config_.host_key_algorithms.empty()) {
+                return false;
+            }
         }
 
         if (config_.enable_sftp) {
@@ -143,7 +242,7 @@ namespace yuan::net::ssh
 #endif
         }
 
-        if (!listener_.bind(port, runtime)) {
+        if (!listener_.bind(config_.bind_address, port, runtime)) {
             return false;
         }
 
@@ -155,8 +254,8 @@ namespace yuan::net::ssh
         running_.store(true, std::memory_order_relaxed);
 
         listener_.set_connection_handler(
-            [this](AsyncConnectionContext ctx)->coroutine::Task<void> {
-                co_await handle_connection(std::move(ctx));
+            [this](AsyncConnectionContext ctx) {
+                return handle_connection(std::move(ctx));
             });
 
         auto task = listener_.run_async();
@@ -175,8 +274,17 @@ namespace yuan::net::ssh
             return;
         }
 
-        listener_.close();
-        session_mgr_.close_all();
+        auto close = [this]() {
+            listener_.close();
+            session_mgr_.request_close_all();
+        };
+        auto runtime = listener_.runtime();
+        if (!runtime || !runtime->run_in_loop_sync(close)) {
+            close();
+        }
+        if (runtime && runtime->event_loop().is_running() && !runtime->is_in_loop_thread()) {
+            session_mgr_.wait_until_empty();
+        }
 
         if (owned_runtime_) {
             owned_runtime_->stop();
@@ -190,24 +298,30 @@ namespace yuan::net::ssh
 
     coroutine::Task<void> SshServer::handle_connection(AsyncConnectionContext ctx)
     {
+        if (!running_.load(std::memory_order_relaxed)) {
+            ctx.close();
+            co_return;
+        }
         auto *effective_handler = handler_ ? handler_ : &SshHandler::default_handler();
         if (!handler_ && config_.enable_builtin_terminal_handler) {
             effective_handler = &builtin_terminal_handler_;
         }
 
-        if (session_mgr_.session_limit_reached(config_.max_sessions)) {
+        auto session_owner = session_mgr_.open_session(this, config_.max_sessions);
+        if (!session_owner) {
             std::cerr << "[ssh] session limit reached: " << session_mgr_.session_count()
                       << "/" << config_.max_sessions << '\n';
             ctx.close();
             co_return;
         }
-
-        auto *session = session_mgr_.create_session(this);
-        if (!session) {
-            std::cerr << "[ssh] create_session failed\n";
+        auto *session = session_owner.get();
+        auto close_session = yuan::base::make_scope_exit([&ctx, &session_owner, this]() {
             ctx.close();
-            co_return;
-        }
+            session_owner->set_state(SshSession::State::disconnected);
+            const auto id = session_owner->session_id();
+            session_owner.reset();
+            session_mgr_.remove_session(id);
+        });
         session->transport() = SshTransport(&algo_registry_, (crypto_).get(), true);
 
         session->set_client_connection(ctx.connection());
@@ -232,15 +346,11 @@ namespace yuan::net::ssh
             auto w = co_await ctx.write_async(version_buf, config_.idle_timeout_ms);
             if (w.status != coroutine::IoStatus::success) {
                 std::cerr << "[ssh] write server version failed, session=" << session->session_id() << '\n';
-                ctx.close();
-                session_mgr_.remove_session(session->session_id());
                 co_return;
             }
             auto f = co_await ctx.flush_async(config_.idle_timeout_ms);
             if (f.status != coroutine::IoStatus::success) {
                 std::cerr << "[ssh] flush server version failed, session=" << session->session_id() << '\n';
-                ctx.close();
-                session_mgr_.remove_session(session->session_id());
                 co_return;
             }
         }
@@ -250,8 +360,6 @@ namespace yuan::net::ssh
             auto read_result = co_await ctx.read_async(config_.idle_timeout_ms);
             if (read_result.status != coroutine::IoStatus::success) {
                 std::cerr << "[ssh] read client version failed, session=" << session->session_id() << '\n';
-                ctx.close();
-                session_mgr_.remove_session(session->session_id());
                 co_return;
             }
 
@@ -260,8 +368,6 @@ namespace yuan::net::ssh
                 reinterpret_cast<const uint8_t *>(data.read_ptr()), data.readable_bytes());
             if (!version_end) {
                 std::cerr << "[ssh] client version line incomplete, session=" << session->session_id() << '\n';
-                ctx.close();
-                session_mgr_.remove_session(session->session_id());
                 co_return;
             }
 
@@ -269,8 +375,6 @@ namespace yuan::net::ssh
             auto version_info = SshVersionExchange::parse_version_line(version_line);
             if (!version_info || !SshVersionExchange::is_valid_protocol_version(version_info->protocol_version)) {
                 std::cerr << "[ssh] invalid client version, session=" << session->session_id() << '\n';
-                ctx.close();
-                session_mgr_.remove_session(session->session_id());
                 co_return;
             }
 
@@ -282,135 +386,18 @@ namespace yuan::net::ssh
             session->set_state(SshSession::State::version_exchanged);
         }
 
+        const auto auth_started_at = std::chrono::steady_clock::now();
+        auto output = std::make_shared<SessionOutput>(session_owner, *effective_handler);
+
         // 3. Send KEXINIT
-        {
-            auto kex_init_buf = session->transport().build_kex_init(config_);
-            auto packet = session->transport().encode_packet(
-                reinterpret_cast<const uint8_t *>(kex_init_buf.read_ptr()), kex_init_buf.readable_bytes());
-            session->transport().increment_send_seq();
-            ctx.write_and_flush(packet);
-        }
+        output->send(session->transport().build_kex_init(config_));
 
         // 4. Main packet processing loop
-
-        auto flush_outgoing = [&]()->coroutine::Task<void>
-        {
-            auto buffers = session->drain_outgoing();
-            for (auto &buf : buffers) {
-                auto packet = session->transport().encode_packet(
-                    reinterpret_cast<const uint8_t *>(buf.read_ptr()), buf.readable_bytes());
-                session->transport().increment_send_seq();
-                ctx.write_and_flush(packet);
-            }
-            co_return;
-        };
-
-        auto send_packet = [&](const ByteBuffer & buf)->coroutine::Task<void>
-        {
-            auto packet = session->transport().encode_packet(
-                reinterpret_cast<const uint8_t *>(buf.read_ptr()), buf.readable_bytes());
-            session->transport().increment_send_seq();
-            ctx.write_and_flush(packet);
-            co_return;
-        };
-
-        auto flush_outgoing_now = [&]()
-        {
-            auto buffers = session->drain_outgoing();
-            for (auto &buf : buffers) {
-                auto packet = session->transport().encode_packet(
-                    reinterpret_cast<const uint8_t *>(buf.read_ptr()), buf.readable_bytes());
-                session->transport().increment_send_seq();
-                ctx.write_and_flush(packet);
-            }
-        };
-
-        FdWatch pty_readiness_watch;
-        int pty_readiness_fd = -1;
-        auto pty_readiness_active = [&]()->bool
-        {
-            return pty_readiness_watch.active();
-        };
-        std::function<void()> refresh_pty_readiness_registration;
-        refresh_pty_readiness_registration = [&]()
-        {
-            auto loop = ctx.runtime_view().event_loop();
-            if (!loop) {
-                pty_readiness_watch.reset();
-                pty_readiness_fd = -1;
-                return;
-            }
-
-            if (!session->has_any_client_pty_processes()) {
-                pty_readiness_watch.reset();
-                pty_readiness_fd = -1;
-                return;
-            }
-
-            const int current_fd = session->first_pty_master_fd();
-            if (current_fd < 0) {
-                pty_readiness_watch.reset();
-                pty_readiness_fd = -1;
-                return;
-            }
-            if (pty_readiness_watch.active() && pty_readiness_fd == current_fd) {
-                return;
-            }
-
-            pty_readiness_watch.reset();
-            pty_readiness_fd = current_fd;
-            auto callback_loop = loop;
-            pty_readiness_watch = loop->watch_fd(
-                current_fd,
-                IoEvent::read,
-                [&, session, callback_loop](IoEvent) {
-                    if (session->state() == SshSession::State::disconnected) {
-                        return;
-                    }
-                    if (session->pump_all_pty_once(effective_handler)) {
-                        flush_outgoing_now();
-                    }
-                    if (callback_loop) {
-                        callback_loop->queue_in_loop([&]() {
-                            if (!session->has_any_pty_processes()) {
-                                pty_readiness_watch.reset();
-                                pty_readiness_fd = -1;
-                            } else {
-                                refresh_pty_readiness_registration();
-                            }
-                        });
-                    }
-                });
-            if (!pty_readiness_watch.active()) {
-                pty_readiness_fd = -1;
-            }
-        };
-
-        auto terminal_readiness_fully_registered = [&]()->bool
-        {
-            if (!session->has_any_client_pty_processes()) {
-                return false;
-            }
-            const auto terminal_fds = session->terminal_output_fds();
-            if (terminal_fds.empty()) {
-                return false;
-            }
-            const int pty_fd = session->first_pty_master_fd();
-            for (int fd : terminal_fds) {
-                if (fd < 0 || fd == pty_fd) {
-                    continue;
-                }
-                return false;
-            }
-            return pty_fd >= 0 && pty_readiness_active();
-        };
-
         auto read_timeout_for_session = [&]()->uint32_t
         {
             uint32_t timeout_ms = config_.idle_timeout_ms;
-            const bool terminal_readiness_ready = terminal_readiness_fully_registered();
             const bool needs_responsive_pump =
-                (session->has_any_pty_processes() && !terminal_readiness_ready) ||
+                (session->has_any_pty_processes() && !output->terminal_readiness_registered()) ||
                 session->connection_manager().channel_count() > 1 ||
                 session->connection_manager().has_remote_forwards() ||
                 session->has_pending_forwarded_tcpip_open();
@@ -420,28 +407,35 @@ namespace yuan::net::ssh
             return timeout_ms;
         };
 
-        auto pump_async_and_flush = [&]()->coroutine::Task<void>
+        auto pump_async_and_flush = [&]()
         {
             session->connection_manager().poll_async_tasks();
             auto forwarded_opens = session->drain_pending_forwarded_tcpip_open();
             for (auto &open_packet : forwarded_opens) {
-                co_await send_packet(open_packet);
+                output->send(open_packet);
             }
             session->flush_channel_pending_data();
-            if (session->pump_all_pty_once(effective_handler)) {
-                co_await flush_outgoing();
-            }
-            refresh_pty_readiness_registration();
-            co_await flush_outgoing();
+            session->pump_all_pty_once(effective_handler);
+            output->refresh_pty_watch();
+            output->flush();
         };
 
         while (session->state() != SshSession::State::disconnected && running_.load(std::memory_order_relaxed)) {
+            if (config_.auth_timeout_ms > 0 &&
+                session->state() != SshSession::State::auth_success &&
+                session->state() != SshSession::State::active) {
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - auth_started_at).count();
+                if (elapsed >= static_cast<int64_t>(config_.auth_timeout_ms)) {
+                    goto session_end;
+                }
+            }
             if (recv_buf.readable_bytes() == 0) {
                 auto read_result = co_await ctx.read_async(read_timeout_for_session());
                 if (read_result.status == coroutine::IoStatus::success) {
                     recv_buf.append(read_result.data);
                 } else if (read_result.status == coroutine::IoStatus::timed_out) {
-                    co_await pump_async_and_flush();
+                    pump_async_and_flush();
                     continue;
                 } else {
                     break;
@@ -451,15 +445,18 @@ namespace yuan::net::ssh
             session->connection_manager().poll_async_tasks();
             auto forwarded_opens = session->drain_pending_forwarded_tcpip_open();
             for (auto &open_packet : forwarded_opens) {
-                co_await send_packet(open_packet);
+                output->send(open_packet);
             }
 
             while (recv_buf.readable_bytes() > 0) {
+                if (!running_.load(std::memory_order_relaxed)) {
+                    goto session_end;
+                }
                 auto parse = session->transport().try_parse_packet(recv_buf);
                 if (parse.invalid) {
                     auto disc = session->build_disconnect(
                         SshDisconnectReason::SSH_DISCONNECT_PROTOCOL_ERROR, "Invalid SSH packet");
-                    co_await send_packet(disc);
+                    output->send(disc);
                     goto session_end;
                 }
                 if (!parse.complete) {
@@ -467,7 +464,7 @@ namespace yuan::net::ssh
                     if (read_result.status == coroutine::IoStatus::success) {
                         recv_buf.append(read_result.data);
                     } else if (read_result.status == coroutine::IoStatus::timed_out) {
-                        co_await pump_async_and_flush();
+                        pump_async_and_flush();
                     } else {
                         goto session_end;
                     }
@@ -481,7 +478,7 @@ namespace yuan::net::ssh
                 if (!payload) {
                     auto disc = session->build_disconnect(
                         SshDisconnectReason::SSH_DISCONNECT_MAC_ERROR, "Decryption failed");
-                    co_await send_packet(disc);
+                    output->send(disc);
                     goto session_end;
                 }
 
@@ -490,7 +487,7 @@ namespace yuan::net::ssh
                 session->connection_manager().poll_async_tasks();
                 auto forwarded_opens = session->drain_pending_forwarded_tcpip_open();
                 for (auto &open_packet : forwarded_opens) {
-                    co_await send_packet(open_packet);
+                    output->send(open_packet);
                 }
 
                 if (payload->empty()) {
@@ -539,7 +536,7 @@ namespace yuan::net::ssh
                         // For rekey, send our KEXINIT in response
                         if (session->pre_rekey_state() != SshSession::State::connected) {
                             auto kex_init_buf = session->transport().build_kex_init(config_);
-                            co_await send_packet(kex_init_buf);
+                            output->send(kex_init_buf);
                         }
 
                         session->set_state(SshSession::State::kex_init);
@@ -579,10 +576,10 @@ namespace yuan::net::ssh
                             session->transport().server_version());
                         if (reply) {
                             auto reply_buf = SshMessageCodec::encode_kex_ecdh_reply(*reply);
-                            co_await send_packet(reply_buf);
+                            output->send(reply_buf);
 
                             auto newkeys_buf = SshMessageCodec::encode_newkeys();
-                            co_await send_packet(newkeys_buf);
+                            output->send(newkeys_buf);
 
                             // Do NOT call process_newkeys() here.
                             // New keys are activated when client's NEWKEYS is received,
@@ -604,6 +601,26 @@ namespace yuan::net::ssh
                     }
                     session->transport().process_newkeys();
 
+                    // RFC 8308: advertise the signature algorithms accepted
+                    // for user authentication.  Modern OpenSSH clients (in
+                    // particular Windows OpenSSH 9.x) use this extension to
+                    // decide whether rsa-sha2-256/512 can be used.  Without
+                    // it they may reject an otherwise valid RSA key with
+                    // "no mutual signature algorithm" before sending the
+                    // actual USERAUTH request.
+                    if (session->pre_rekey_state() == SshSession::State::connected ||
+                        session->pre_rekey_state() == SshSession::State::version_exchanged) {
+                        ByteBuffer ext_info;
+                        ext_info.append_u8(7); // SSH_MSG_EXT_INFO
+                        SshMessageCodec::write_uint32(ext_info, 1);
+                        SshMessageCodec::write_string(ext_info, "server-sig-algs");
+                        SshMessageCodec::write_string(
+                            ext_info,
+                            "rsa-sha2-512,rsa-sha2-256,ssh-rsa,ssh-ed25519,"
+                            "ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521");
+                        output->send(ext_info);
+                    }
+
                     if (session->pre_rekey_state() != SshSession::State::connected &&
                         session->pre_rekey_state() != SshSession::State::version_exchanged) {
                         // Rekey completed — restore pre-rekey state
@@ -622,20 +639,26 @@ namespace yuan::net::ssh
                     continue;
                 }
 
-                // Dispatch non-KEX messages to session
+                // Dispatch non-KEX messages to session.  Keep the attempt
+                // count so auth_failure_delay_ms only applies to an actual
+                // failed authentication.  Public-key authentication has a
+                // deliberate probe (NEED_MORE) followed by a signed request;
+                // delaying that intermediate state adds needless latency to
+                // every successful RSA/Ed25519 login.
+                const uint32_t auth_attempts_before = session->authenticator().auth_attempts();
                 session->dispatch(msg_type, *payload, effective_handler);
 
                 // Send responses based on session state changes
                 if (session->state() == SshSession::State::auth_start) {
                     auto accept = session->build_service_accept(SSH_SERVICE_USERAUTH);
-                    co_await send_packet(accept);
+                    output->send(accept);
                     if (!config_.banner.empty()) {
                         auto banner = session->build_userauth_banner(config_.banner);
-                        co_await send_packet(banner);
+                        output->send(banner);
                     }
                 } else if (session->state() == SshSession::State::auth_success) {
                     auto success = session->build_userauth_success();
-                    co_await send_packet(success);
+                    output->send(success);
 
                     effective_handler->on_session_opened(session);
                 } else if (session->state() == SshSession::State::auth_need_more) {
@@ -644,7 +667,7 @@ namespace yuan::net::ssh
                         auto pk_ok = session->build_userauth_pk_ok(
                             session->authenticator().pending_pk_algo(),
                             session->authenticator().pending_pk_key_blob());
-                        co_await send_packet(pk_ok);
+                        output->send(pk_ok);
                     } else if (pending == SshAuthenticator::PendingAuthResponse::info_request) {
                         auto *method = session->authenticator().active_method();
                         SshUserauthInfoRequestMessage info_req;
@@ -652,35 +675,47 @@ namespace yuan::net::ssh
                             info_req = method->build_challenge(session, session->authenticator().username());
                         }
                         auto info_buf = session->build_userauth_info_request(info_req);
-                        co_await send_packet(info_buf);
+                        output->send(info_buf);
                     }
-                } else if (session->state() == SshSession::State::authenticating) {
-                    if (config_.auth_failure_delay_ms > 0) {
-                        co_await ctx.runtime_view().sleep_for(config_.auth_failure_delay_ms);
+                } else if (session->state() == SshSession::State::authenticating &&
+                           session->authenticator().auth_attempts() > auth_attempts_before) {
+                    if (config_.auth_failure_delay_ms > 0 &&
+                        session->authenticator().current_method() != "none") {
+                        auto connection = ctx.connection();
+                        if (!connection->is_connected()) {
+                            goto session_end;
+                        }
+                        coroutine::CompletionEvent disconnected;
+                        disconnected.bind_loop(ctx.runtime_view());
+                        const auto waiter = connection->add_event_waiter(
+                            ConnectionEvent::closed, [disconnected](Connection &) mutable { disconnected.notify(); });
+                        const auto remove_waiter = yuan::base::make_scope_exit([connection, waiter]() {
+                            connection->remove_event_waiter(waiter);
+                        });
+                        if (!(co_await disconnected.wait_for(ctx.runtime_view(), config_.auth_failure_delay_ms))) {
+                            goto session_end;
+                        }
                     }
                     auto failure = session->build_userauth_failure(false);
-                    co_await send_packet(failure);
+                    output->send(failure);
                 }
 
-                co_await flush_outgoing();
-                refresh_pty_readiness_registration();
+                output->flush();
+                output->refresh_pty_watch();
             }
 
             if (session->has_any_pty_processes()) {
                 if (session->pump_all_pty_once(effective_handler)) {
-                    co_await flush_outgoing();
+                    output->flush();
                 }
-                refresh_pty_readiness_registration();
+                output->refresh_pty_watch();
             }
         }
 
     session_end:
-        pty_readiness_watch.reset();
-        pty_readiness_fd = -1;
+        output.reset();
         ctx.close();
         effective_handler->on_session_closed(session);
-        session->set_state(SshSession::State::disconnected);
-        session_mgr_.remove_session(session->session_id());
     }
 
     void SshServer::init_default_algorithms()

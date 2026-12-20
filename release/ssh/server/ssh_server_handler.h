@@ -29,6 +29,12 @@ namespace yuan::release_ssh
             const std::string &method,
             const yuan::net::ssh::SshAuthCredentials &credentials) override;
 
+        bool allow_builtin_auth_fallback(
+            yuan::net::ssh::SshSession *session,
+            const std::string &username,
+            const std::string &method,
+            const yuan::net::ssh::SshAuthCredentials &credentials) const override;
+
         bool on_channel_open(yuan::net::ssh::SshSession *session,
                              const std::string &channel_type,
                              yuan::net::ssh::SshChannel *channel) override;

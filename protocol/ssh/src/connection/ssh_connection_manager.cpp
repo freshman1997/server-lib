@@ -474,7 +474,12 @@ namespace yuan::net::ssh
             return build_channel_close(channel->remote_id());
         }
 
-        return build_channel_eof(channel->remote_id());
+        // EOF is directional.  The peer has finished sending stdin, but the
+        // server may still have stdout/stderr (or an exit status) to send.
+        // Sending CHANNEL_EOF here makes OpenSSH reject late exec output,
+        // which is common when a client closes stdin immediately after an
+        // exec request.
+        return ByteBuffer();
     }
 
     ByteBuffer SshConnectionManager::handle_channel_close(const SshChannelCloseMessage & msg, SshHandler * handler)
@@ -1091,7 +1096,8 @@ namespace yuan::net::ssh
                         id,
                         ch
                     ] : channels_) {
-            if (ch->state() != SshChannel::State::open) {
+            if (ch->state() == SshChannel::State::closed ||
+                ch->state() == SshChannel::State::closing) {
                 continue;
             }
             while (ch->has_pending_data()) {

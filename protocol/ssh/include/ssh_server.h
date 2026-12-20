@@ -38,6 +38,8 @@ namespace yuan::net::ssh
         bool init(int port);
         bool init(int port, NetworkRuntime &runtime);
         void serve();
+        // With an external runtime, call stop before stopping its event loop.
+        // An on-loop call initiates teardown; an off-loop call waits for sessions.
         void stop();
 
         NonOwningPtr<NetworkRuntime> runtime() const noexcept

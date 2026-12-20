@@ -38,6 +38,8 @@ option(YUAN_ENABLE_SSH "Enable SSH protocol support" ON)
 option(YUAN_ENABLE_SSH_SFTP "Enable SSH SFTP subsystem support" ${YUAN_ENABLE_SSH})
 option(YUAN_GLOBAL_STATIC_LINK "Enable global static link preference" OFF)
 option(YUAN_BUILD_SHARED_LIBS "Build Yuan project libraries as shared libraries" OFF)
+set(YUAN_OPENSSL_ROOT "${CMAKE_SOURCE_DIR}/third_party/openssl-3.5.6" CACHE PATH
+    "Root directory containing the OpenSSL headers and static libraries")
 option(YUAN_ENABLE_TRACY "Enable Tracy profiler instrumentation" OFF)
 option(KCP_BUILD_TESTING "Build kcp tests" OFF)
 
@@ -71,7 +73,7 @@ include_directories(
     third_party/json/include/
     third_party/kcp/
     third_party/brotli/c/include/
-    third_party/openssl-3.5.6/include/
+    "${YUAN_OPENSSL_ROOT}/include"
     third_party/fmt/include/
 )
 

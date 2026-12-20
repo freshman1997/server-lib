@@ -7,6 +7,10 @@ cmake-build-debug
 cmake-build-release
 cmake-build*
 build*
+!build_release_musl.sh
+!build_openssl_musl.sh
+!build_release_musl_docker.sh
+!download_musl_toolchain.sh
 GPATH
 GRTAGS
 GTAGS
@@ -16,6 +20,9 @@ GTAGS
 *.s
 *.pc
 *.cmake
+!cmake/
+!cmake/toolchains/
+!cmake/toolchains/linux-musl-static.cmake
 !libs/mysql/cmake/*.cmake
 *.obj
 *.so

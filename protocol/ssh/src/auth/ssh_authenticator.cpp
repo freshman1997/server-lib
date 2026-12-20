@@ -100,8 +100,13 @@ namespace yuan::net::ssh
 
         current_method_ = msg.method_name;
         auto it = methods_.find(msg.method_name);
-        if (it == methods_.end())
+        if (it == methods_.end()) {
+            state_ = State::authenticating;
+            ++auth_attempts_;
+            log_auth_attempt(session, username_, msg.method_name, SshAuthResult::FAILURE,
+                             auth_attempts_, max_attempts_);
             return SshAuthResult::FAILURE;
+        }
 
         active_method_ = it->second ? &*it->second : nullptr;
         state_ = State::authenticating;
@@ -202,7 +207,8 @@ namespace yuan::net::ssh
 
         SshAuthResult handler_result = effective_handler->on_authenticate(session, username_, msg.method_name, creds);
 
-        if (handler_result == SshAuthResult::FAILURE && active_method_) {
+        if (handler_result == SshAuthResult::FAILURE && active_method_ &&
+            effective_handler->allow_builtin_auth_fallback(session, username_, msg.method_name, creds)) {
             handler_result = active_method_->authenticate(session, username_, creds);
         }
 
@@ -258,7 +264,8 @@ namespace yuan::net::ssh
         SshAuthResult handler_result = effective_handler->on_authenticate(
             session, username_, current_method_, creds);
 
-        if (handler_result == SshAuthResult::FAILURE && active_method_) {
+        if (handler_result == SshAuthResult::FAILURE && active_method_ &&
+            effective_handler->allow_builtin_auth_fallback(session, username_, current_method_, creds)) {
             handler_result = active_method_->process_response(session, username_, msg.responses);
         }
 

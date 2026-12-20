@@ -11,6 +11,13 @@
 #include <iostream>
 #include <memory>
 #include <system_error>
+#ifndef _WIN32
+#include <grp.h>
+#include <pwd.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 namespace
 {
@@ -21,24 +28,95 @@ namespace
         g_running = 0;
     }
 
-    bool ensure_host_key(const std::string &host_key_path)
+    bool ensure_host_key(const std::string &host_key_path,
+                         const std::string &linux_user,
+                         std::string &error)
     {
         if (!host_key_path.empty()) {
             std::error_code ec;
             const auto parent = std::filesystem::path(host_key_path).parent_path();
             if (!parent.empty()) {
                 std::filesystem::create_directories(parent, ec);
+                if (ec) {
+                    error = "failed to create host key directory: " + ec.message();
+                    return false;
+                }
             }
         }
 
         yuan::net::ssh::SshHostKeyProvider host_key_provider;
-        return host_key_provider.load_or_generate(host_key_path, yuan::net::ssh::SshHostKeyType::ED25519);
+        if (!host_key_provider.load_or_generate(host_key_path, yuan::net::ssh::SshHostKeyType::ED25519)) {
+            error = "host key could not be loaded or generated";
+            return false;
+        }
+
+#ifndef _WIN32
+        if (!linux_user.empty() && ::geteuid() == 0) {
+            const passwd *target = ::getpwnam(linux_user.c_str());
+            if (!target) {
+                error = "linux user does not exist: " + linux_user;
+                return false;
+            }
+            if (::chown(host_key_path.c_str(), target->pw_uid, target->pw_gid) != 0) {
+                error = "failed to assign host key ownership to linux_user '" + linux_user + "'";
+                return false;
+            }
+        }
+        if (::chmod(host_key_path.c_str(), S_IRUSR | S_IWUSR) != 0) {
+            error = "failed to restrict host key permissions to 0600";
+            return false;
+        }
+#endif
+        return true;
     }
+
+#ifndef _WIN32
+    bool switch_to_linux_user(const std::string &configured_user, std::string &error)
+    {
+        if (configured_user.empty()) {
+            return true;
+        }
+
+        const passwd *target = ::getpwnam(configured_user.c_str());
+        if (!target) {
+            error = "linux user does not exist: " + configured_user;
+            return false;
+        }
+
+        const uid_t current_uid = ::geteuid();
+        if (current_uid != 0) {
+            if (current_uid != target->pw_uid) {
+                error = "server must run as linux_user '" + configured_user + "' or as root";
+                return false;
+            }
+            return true;
+        }
+
+        if (::initgroups(target->pw_name, target->pw_gid) != 0) {
+            error = "initgroups failed for linux_user '" + configured_user + "'";
+            return false;
+        }
+        if (::setgid(target->pw_gid) != 0 || ::setuid(target->pw_uid) != 0) {
+            error = "failed to drop privileges to linux_user '" + configured_user + "'";
+            return false;
+        }
+        if (target->pw_name && *target->pw_name != '\0') {
+            (void)::setenv("USER", target->pw_name, 1);
+            (void)::setenv("LOGNAME", target->pw_name, 1);
+        }
+        if (target->pw_dir && *target->pw_dir != '\0') {
+            (void)::setenv("HOME", target->pw_dir, 1);
+            (void)::chdir(target->pw_dir);
+        }
+        return true;
+    }
+#endif
 
     yuan::net::ssh::SshServerConfig make_ssh_config(const yuan::release_ssh::ServerConfig &config)
     {
         yuan::net::ssh::SshServerConfig ssh_config;
         ssh_config.port = static_cast<uint16_t>(config.port);
+        ssh_config.bind_address = config.bind_address;
         if (!config.host_key_path.empty()) {
             ssh_config.host_key_paths.push_back(config.host_key_path);
         }
@@ -66,9 +144,12 @@ namespace
     void print_startup_summary(const yuan::release_ssh::ServerConfig &config,
                                const std::filesystem::path &config_path)
     {
-        std::cout << "release_ssh_server listening on 0.0.0.0:" << config.port << '\n';
+        std::cout << "release_ssh_server listening on " << config.bind_address << ':' << config.port << '\n';
         std::cout << "auth methods: publickey=" << (config.enable_publickey_auth ? "on" : "off")
                   << ", password=" << (config.enable_password_auth ? "on" : "off") << '\n';
+        if (!config.linux_user.empty()) {
+            std::cout << "linux user: " << config.linux_user << '\n';
+        }
         if (config.enable_password_auth) {
             std::cout << "login user=" << config.username << " (password auth)" << '\n';
         }
@@ -78,10 +159,11 @@ namespace
         if (!config_path.empty()) {
             std::cout << "config path: " << config_path.string() << '\n';
         }
-        std::cout << "env: YUAN_SSH_CONFIG, YUAN_SSH_PORT, YUAN_SSH_HOST_KEY, YUAN_SSH_USER, "
-                  << "YUAN_SSH_PASSWORD, YUAN_SSH_BANNER, YUAN_SSH_SFTP_ROOT, "
-                  << "YUAN_SSH_ENABLE_PUBLICKEY_AUTH, YUAN_SSH_ENABLE_PASSWORD_AUTH, "
-                  << "YUAN_SSH_AUTHORIZED_KEYS, YUAN_SSH_ENABLE_SFTP, YUAN_SSH_ENABLE_PORT_FORWARD" << '\n';
+        std::cout << "env: YUAN_SSH_CONFIG, YUAN_SSH_BIND_ADDRESS, YUAN_SSH_PORT, YUAN_SSH_HOST_KEY, YUAN_SSH_USER, "
+                   << "YUAN_SSH_PASSWORD, YUAN_SSH_BANNER, YUAN_SSH_SFTP_ROOT, "
+                   << "YUAN_SSH_ENABLE_PUBLICKEY_AUTH, YUAN_SSH_ENABLE_PASSWORD_AUTH, "
+                   << "YUAN_SSH_AUTHORIZED_KEYS, YUAN_SSH_ENABLE_SFTP, YUAN_SSH_ENABLE_PORT_FORWARD" << '\n'
+                   << std::flush;
     }
 }
 
@@ -135,9 +217,39 @@ int main(int argc, char **argv)
     if (!resolved_host_key_path.empty()) {
         config.host_key_path = resolved_host_key_path.lexically_normal().string();
     }
+    const auto resolved_sftp_root_path = yuan::release_ssh::resolve_path_with_base(
+        config.sftp_root_dir,
+        config_base_dir);
+    if (!resolved_sftp_root_path.empty()) {
+        config.sftp_root_dir = resolved_sftp_root_path.lexically_normal().string();
+    }
+    if (!config.authorized_keys_path.empty()) {
+        const auto resolved_authorized_keys_path = yuan::release_ssh::resolve_path_with_base(
+            config.authorized_keys_path,
+            config_base_dir);
+        config.authorized_keys_path = resolved_authorized_keys_path.lexically_normal().string();
+    }
 
-    if (!ensure_host_key(config.host_key_path)) {
-        std::cerr << "failed to load or generate host key: " << config.host_key_path << '\n';
+    if (!yuan::release_ssh::validate_config(config, error)) {
+        std::cerr << error << '\n';
+        return 1;
+    }
+    if (config.enable_sftp) {
+        std::error_code sftp_ec;
+        if (!std::filesystem::is_directory(config.sftp_root_dir, sftp_ec) || sftp_ec) {
+            std::cerr << "sftp_root_dir is not a readable directory: " << config.sftp_root_dir << '\n';
+            return 1;
+        }
+    }
+#ifndef _WIN32
+    if (!config.authorized_keys_path.empty() && ::setenv("YUAN_SSH_AUTHORIZED_KEYS", config.authorized_keys_path.c_str(), 1) != 0) {
+        std::cerr << "failed to set authorized keys path\n";
+        return 1;
+    }
+#endif
+
+    if (!ensure_host_key(config.host_key_path, config.linux_user, error)) {
+        std::cerr << "failed to prepare host key: " << config.host_key_path << ": " << error << '\n';
         return 1;
     }
 
@@ -155,11 +267,29 @@ int main(int argc, char **argv)
         return 1;
     }
 
+#ifndef _WIN32
+    if (!switch_to_linux_user(config.linux_user, error)) {
+        std::cerr << error << '\n';
+        return 1;
+    }
+    if (config.enable_sftp && ::access(config.sftp_root_dir.c_str(), R_OK | X_OK) != 0) {
+        std::cerr << "linux_user cannot access sftp_root_dir: " << config.sftp_root_dir << '\n';
+        return 1;
+    }
+    if (config.enable_publickey_auth && !config.authorized_keys_path.empty() &&
+        ::access(config.authorized_keys_path.c_str(), R_OK) != 0) {
+        std::cerr << "linux_user cannot read authorized_keys_path: "
+                  << config.authorized_keys_path << '\n';
+        return 1;
+    }
+#endif
+
     ssh_server->serve();
     print_startup_summary(config, config_path);
 
-    const auto shutdown_check = runtime.schedule_periodic(50, 50, [&runtime]() {
+    const auto shutdown_check = runtime.schedule_periodic(50, 50, [&runtime, server = ssh_server.get()]() {
         if (!g_running) {
+            server->stop();
             runtime.stop();
         }
     });

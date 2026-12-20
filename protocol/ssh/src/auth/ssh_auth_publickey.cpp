@@ -18,6 +18,11 @@
 #include <fstream>
 #include <sstream>
 
+#ifndef _WIN32
+#include <pwd.h>
+#include <unistd.h>
+#endif
+
 namespace yuan::net::ssh
 {
     namespace
@@ -133,6 +138,12 @@ namespace yuan::net::ssh
             if (home && *home != '\0') {
                 return std::filesystem::path(home) / ".ssh" / "authorized_keys";
             }
+
+#ifndef _WIN32
+            if (const passwd *pw = getpwuid(getuid()); pw && pw->pw_dir && *pw->pw_dir != '\0') {
+                return std::filesystem::path(pw->pw_dir) / ".ssh" / "authorized_keys";
+            }
+#endif
 
             return std::filesystem::path(".ssh/authorized_keys");
         }

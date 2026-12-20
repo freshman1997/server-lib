@@ -8,7 +8,7 @@ CLI_BIN="${CLI_BIN:-${BUILD_DIR}/release/ssh/release_ssh_cli}"
 
 SSH_HOST="${SSH_HOST:-127.0.0.1}"
 SSH_PORT="${SSH_PORT:-2222}"
-SSH_USER="${SSH_USER:-yuan}"
+SSH_USER="${SSH_USER:-vscode-ssh}"
 SSH_KEY_PATH="${SSH_KEY_PATH:-}"
 
 LOG_FILE="${LOG_FILE:-/tmp/release_ssh_server.log}"
@@ -24,14 +24,25 @@ if ! pgrep -af "release_ssh_server" >/dev/null; then
   exit 1
 fi
 
-echo "[3/5] Checking port listen (2222)"
+echo "[3/5] Checking port listen (${SSH_PORT})"
 ss -ltnp | grep ":${SSH_PORT}" >/dev/null
 
 echo "[4/5] Checking version exchange via bundled CLI"
 "${CLI_BIN}" --probe --host "${SSH_HOST}" --port "${SSH_PORT}" --timeout-ms 3000 >/dev/null
 
-echo "[5/5] Checking bundled CLI exec path"
-"${CLI_BIN}" -p "${SSH_PORT}" --password "${SSH_PASSWORD:-yuan}" "${SSH_USER}@${SSH_HOST}" "whoami" >/dev/null
+echo "[5/5] Checking SSH exec path"
+if [[ -n "${SSH_KEY_PATH}" && -f "${SSH_KEY_PATH}" ]]; then
+  ssh -o BatchMode=yes \
+      -o StrictHostKeyChecking=no \
+      -o UserKnownHostsFile="${KNOWN_HOSTS_FILE}" \
+      -i "${SSH_KEY_PATH}" \
+      -p "${SSH_PORT}" "${SSH_USER}@${SSH_HOST}" "id -un" >/dev/null
+elif [[ -n "${SSH_PASSWORD:-}" ]]; then
+  "${CLI_BIN}" -p "${SSH_PORT}" --password "${SSH_PASSWORD}" "${SSH_USER}@${SSH_HOST}" "id -un" >/dev/null
+else
+  echo "set SSH_KEY_PATH for public-key health check or SSH_PASSWORD for password health check" >&2
+  exit 1
+fi
 
 echo "[optional] Checking OpenSSH command path"
 if [[ -n "${SSH_USER}" && -n "${SSH_KEY_PATH}" && -f "${SSH_KEY_PATH}" ]]; then

@@ -8,6 +8,7 @@ namespace yuan::release_ssh
 {
     struct ServerConfig
     {
+        std::string bind_address = "0.0.0.0";
         int port = 2222;
         std::string app_name = "release-ssh-server";
         std::string host_key_path = "hostkey/ssh_host_ed25519_key";
@@ -15,11 +16,13 @@ namespace yuan::release_ssh
         std::string sftp_root_dir = ".";
         std::string software_version = "YuanSSH_Release_1.0";
         std::string username = "yuan";
-        std::string password = "yuan";
+        std::string linux_user;
+        std::string password;
         bool enable_publickey_auth = true;
-        bool enable_password_auth = true;
+        bool enable_password_auth = false;
         bool enable_sftp = true;
-        bool enable_port_forwarding = true;
+        bool enable_port_forwarding = false;
+        std::string authorized_keys_path;
         int auth_failure_delay_ms = 0;
     };
 
@@ -28,8 +31,10 @@ namespace yuan::release_ssh
         std::filesystem::path config_path;
         ServerConfig overrides;
         bool has_port = false;
+        bool has_bind_address = false;
         bool has_host_key = false;
         bool has_user = false;
+        bool has_linux_user = false;
         bool has_password = false;
         bool has_banner = false;
         bool has_sftp_root = false;
@@ -37,6 +42,7 @@ namespace yuan::release_ssh
         bool has_publickey_auth = false;
         bool has_sftp = false;
         bool has_port_forward = false;
+        bool has_authorized_keys = false;
         bool has_auth_failure_delay = false;
         bool help = false;
         bool version = false;
