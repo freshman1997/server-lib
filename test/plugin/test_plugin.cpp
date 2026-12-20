@@ -1,5 +1,5 @@
-#include "application.h"
-#include "bootstrap.h"
+#include "app/application.h"
+#include "app/bootstrap.h"
 #include "plugin_host_service.h"
 
 #include <atomic>
@@ -51,7 +51,7 @@ int main(int argc, char **argv)
 #endif
 
     yuan::app::RuntimeContext context;
-    context.app_name = "plugin-test";
+    context.config.app_name = "plugin-test";
 
     yuan::app::Application application(context);
 
@@ -61,7 +61,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if (!application.add_typed_service<yuan::app::PluginHostService>("plugins", pluginHost, "host.plugins", 1)) {
+    if (!application.add_service("plugins", pluginHost)) {
         std::cerr << "failed to register plugin host service\n";
         return 1;
     }
@@ -76,15 +76,13 @@ int main(int argc, char **argv)
     std::cout << "process role: " << yuan::app::to_string(bootstrap.process_role())
               << ", supervisor_state=" << yuan::app::to_string(snapshot.state)
               << ", supervisor_reason=" << yuan::app::to_string(snapshot.reason)
-              << ", worker_index=" << application.context().worker_index
-              << ", is_worker_process=" << (application.context().is_worker_process ? "true" : "false")
-              << ", owns_runtime=" << bootstrap.owns_runtime()
+              << ", worker_index=" << application.context().worker.worker_index
+              << ", is_worker_process=" << (application.context().worker.is_worker_process ? "true" : "false")
               << ", running_workers=" << snapshot.running_workers
               << ", recovering_workers=" << snapshot.recovering_workers
               << ", suppressed_workers=" << snapshot.suppressed_workers
               << ", failed_workers=" << snapshot.failed_workers
               << ", total_restarts=" << snapshot.total_restarts
-              << ", shutdown_started=" << (snapshot.shutdown_started ? "true" : "false")
               << '\n';
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);

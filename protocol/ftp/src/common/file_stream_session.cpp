@@ -1,9 +1,7 @@
 #include "common/file_stream_session.h"
 #include "base/time.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "common/session.h"
-#include "net/channel/channel.h"
-#include "net/connection/stream_transport.h"
 #include "handler/ftp_app.h"
 #include "net/runtime/network_runtime.h"
 #include "logger.h"
@@ -21,7 +19,7 @@ namespace yuan::net::ftp
         conn_ = nullptr;
         remote_addr_ = InetAddress{};
         session_ = session;
-        auto *runtime = session_->get_app()->get_runtime();
+        auto runtime = session_->get_app()->get_runtime();
         assert(runtime);
         conn_timer_ = runtime->schedule_periodic(2 * 1000, 10 * 1000, [this]() { on_timer(nullptr); }, -1);
         last_active_time_ = 0;
@@ -61,7 +59,7 @@ namespace yuan::net::ftp
         remote_addr_ = conn.get_remote_address();
         LOG_DEBUG("file session connected remote={}:{}", remote_addr_.get_ip(), remote_addr_.get_port());
         session_->on_opened(this);
-        last_active_time_ = base::time::now();
+        last_active_time_ = base::time::steady_now_ms();
     }
 
     void FtpFileStreamSession::on_error(const std::shared_ptr<Connection> &conn)
@@ -128,7 +126,7 @@ namespace yuan::net::ftp
             }
             return;
         }
-        last_active_time_ = base::time::now();
+        last_active_time_ = base::time::steady_now_ms();
     }
 
     void FtpFileStreamSession::on_write(const std::shared_ptr<Connection> &conn)
@@ -176,7 +174,7 @@ namespace yuan::net::ftp
             }
             return;
         }
-        last_active_time_ = base::time::now();
+        last_active_time_ = base::time::steady_now_ms();
         conn.flush();
     }
 
@@ -213,7 +211,7 @@ namespace yuan::net::ftp
     void FtpFileStreamSession::on_timer(timer::Timer * timer)
     {
         (void)timer;
-        if (state_ == FileStreamState::idle && base::time::now() - last_active_time_ >= default_session_idle_timeout) {
+        if (state_ == FileStreamState::idle && base::time::steady_now_ms() - last_active_time_ >= default_session_idle_timeout) {
             state_ = FileStreamState::idle_timeout;
             session_->on_idle_timeout(this);
             quit();
@@ -247,21 +245,6 @@ namespace yuan::net::ftp
         current_file_info_ = info;
         LOG_DEBUG("set work file mode={} origin={} dest={}", info ? static_cast<int>(info->mode_) : -1,
                   info ? info->origin_name_ : std::string(), info ? info->dest_name_ : std::string());
-        if (conn_ && info) {
-            auto *stream = dynamic_cast<StreamTransport *>(conn_);
-            auto *channel = stream ? stream->stream_channel() : nullptr;
-            if (!channel) {
-                return;
-            }
-            if (info->mode_ == StreamMode::Receiver) {
-                channel->disable_write();
-                channel->enable_read();
-            } else {
-                channel->disable_read();
-                channel->enable_write();
-            }
-            session_->get_app()->get_runtime()->update_channel(channel);
-        }
     }
     FtpFileInfo *FtpFileStreamSession::get_work_file()
     {

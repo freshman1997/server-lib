@@ -1,7 +1,7 @@
 #ifndef __CHUNKED_CONTENT_PARSER_H__
 #define __CHUNKED_CONTENT_PARSER_H__
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "content/content_parser.h"
 
 #include <fstream>

@@ -10,10 +10,10 @@ int main()
     return 0;
 }
 #else
-#include "eventbus/event_bus.h"
+#include "base/eventbus/event_bus.h"
 #include "net/runtime/network_runtime.h"
-#include "runtime_context.h"
-#include "server_service_events.h"
+#include "app/runtime_context.h"
+#include "server/common/include/server_service_events.h"
 
 #include <any>
 #include <atomic>
@@ -183,20 +183,20 @@ int main()
         auto service = std::make_unique<yuan::server::HttpService>(port, cfg);
 
         yuan::app::RuntimeContext context;
-        context.app_name = "http-reuse-port-test";
-        context.run_mode = yuan::app::RunMode::multi_process;
-        context.worker_threads = kWorkerCount;
-        context.runtime_worker_count = kWorkerCount;
-        context.worker_index = i;
-        context.is_worker_process = true;
-        context.active_service_name = "http";
-        context.service_index = 0;
-        context.service_instance_index = i;
-        context.service_instance_count = kWorkerCount;
-        context.listener_reuse_port = true;
-        context.shared_runtime = runtime.get();
-        context.event_bus = bus;
-        service->set_runtime_context(context);
+        context.config.app_name = "http-reuse-port-test";
+        context.config.run_mode = yuan::app::RunMode::multi_process;
+        context.config.worker_count = kWorkerCount;
+        context.worker.worker_count = kWorkerCount;
+        context.worker.worker_index = i;
+        context.worker.is_worker_process = true;
+        context.service.service_name = "http";
+        context.service.service_index = 0;
+        context.service.instance_index = i;
+        context.service.instance_count = kWorkerCount;
+        context.service.listener_reuse_port = true;
+        context.services.shared_runtime = runtime.get();
+        context.services.event_bus = bus;
+        service->on_attach(context);
 
         const auto worker_label = std::to_string(i);
         service->server().on("/reuse-port-worker",

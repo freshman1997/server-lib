@@ -109,7 +109,7 @@ namespace yuan::net::smb
         accept_task_.resume();
 
         if (owned_runtime_) {
-            owned_runtime_->event_loop()->loop();
+            owned_runtime_->run();
             listener_.close();
         }
 

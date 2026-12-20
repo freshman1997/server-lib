@@ -1,7 +1,6 @@
 #ifndef __LOG_SINGLETON_H__
 #define __LOG_SINGLETON_H__
 
-#include "../../../core/base/include/singleton/singleton.h"
 #include <memory>
 #include <mutex>
 

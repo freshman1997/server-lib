@@ -2,8 +2,8 @@
 #define __SERVER_SOCKS5_SERVICE_H__
 
 #include "socks5.h"
-#include "server/proxy/include/server_runtime_host.h"
-#include "service.h"
+#include "server/common/include/server_runtime_host.h"
+#include "app/service.h"
 #include "server_service_custom_events.h"
 #include "timer/timer_handle.h"
 
@@ -12,16 +12,16 @@
 namespace yuan::server
 {
 
-    class Socks5Service : public yuan::app::Service, public yuan::app::RuntimeContextAwareService
+    class Socks5Service : public yuan::app::Service
     {
     public:
         explicit Socks5Service(int port, yuan::net::socks5::Socks5ServerConfig config = {});
         ~Socks5Service() override;
 
         bool init() override;
-        void start() override;
+        bool start() override;
         bool stop() override;
-        void set_runtime_context(const yuan::app::RuntimeContext &context) override;
+        void on_attach(const yuan::app::RuntimeContext &context) override;
 
         yuan::net::socks5::Socks5Server &server();
         const yuan::net::socks5::Socks5Server &server() const;
@@ -38,7 +38,7 @@ namespace yuan::server
         std::unique_ptr<yuan::net::socks5::Socks5Server> server_;
         yuan::net::socks5::Socks5Handler *handler_ = nullptr;
         ServerRuntimeHost host_;
-        yuan::net::NetworkRuntime *shared_runtime_ = nullptr;
+        yuan::NonOwningPtr<yuan::net::NetworkRuntime> shared_runtime_ = nullptr;
         yuan::timer::TimerHandle snapshot_timer_;
     };
 

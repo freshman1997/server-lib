@@ -1,5 +1,5 @@
-#include "application.h"
-#include "bootstrap.h"
+#include "app/application.h"
+#include "app/bootstrap.h"
 #include "dns/dns_service.h"
 #include "logger.h"
 
@@ -13,34 +13,21 @@
 namespace
 {
 
-    volatile std::sig_atomic_t g_should_exit = 0;
-
-    void signal_handler(int)
-    {
-        g_should_exit = 1;
-    }
-
 } // namespace
 
 int main()
 {
 #ifndef _WIN32
-    std::signal(SIGINT, signal_handler);
-    std::signal(SIGTERM, signal_handler);
     std::signal(SIGPIPE, SIG_IGN);
 #endif
 
     yuan::app::RuntimeContext context;
-    context.app_name = "webserver-example";
-    context.run_mode = yuan::app::RunMode::single_thread;
-    context.worker_threads = 1;
+    context.config.app_name = "webserver-example";
+    context.config.run_mode = yuan::app::RunMode::single_thread;
+    context.config.worker_count = 1;
 
     yuan::app::Application application(context);
-    if (!application.add_typed_service<yuan::server::DnsService>(
-             "dns",
-             std::make_shared<yuan::server::DnsService>(22002),
-             "server.dns",
-             1)) {
+    if (!application.add_service("dns", std::make_shared<yuan::server::DnsService>(22002))) {
         std::cerr << "failed to register dns service\n";
         return 1;
     }
@@ -53,25 +40,23 @@ int main()
 
     const auto snapshot = bootstrap.supervisor_snapshot();
 
-    LOG_INFO("application '{}' started with {} service(s), role={}, supervisor_state={}, worker_index={}, is_worker_process={}, owns_runtime={}",
-             application.context().app_name,
+    LOG_INFO("application '{}' started with {} service(s), role={}, supervisor_state={}, worker_index={}, is_worker_process={}",
+             application.context().config.app_name,
              application.services().size(),
              yuan::app::to_string(bootstrap.process_role()),
              yuan::app::to_string(snapshot.state),
-             application.context().worker_index,
-             application.context().is_worker_process,
-             bootstrap.owns_runtime());
+             application.context().worker.worker_index,
+              application.context().worker.is_worker_process);
     LOG_INFO("runtime identity: worker_index={}, is_worker_process={}",
-             application.context().worker_index,
-             application.context().is_worker_process);
-    LOG_INFO("supervisor snapshot: reason={}, running_workers={}, recovering_workers={}, suppressed_workers={}, failed_workers={}, total_restarts={}, shutdown_started={}",
+              application.context().worker.worker_index,
+              application.context().worker.is_worker_process);
+    LOG_INFO("supervisor snapshot: reason={}, running_workers={}, recovering_workers={}, suppressed_workers={}, failed_workers={}, total_restarts={}",
              yuan::app::to_string(snapshot.reason),
              snapshot.running_workers,
              snapshot.recovering_workers,
              snapshot.suppressed_workers,
              snapshot.failed_workers,
-             snapshot.total_restarts,
-             snapshot.shutdown_started);
+              snapshot.total_restarts);
 
     bootstrap.wait();
 

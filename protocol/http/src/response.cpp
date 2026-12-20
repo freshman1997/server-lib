@@ -35,28 +35,13 @@ namespace yuan::net::http
             }
         }
 
-        std::string_view cached_simple_response_header(ResponseCode code,
-                                                       std::string_view content_type,
-                                                       std::size_t body_size)
+        std::string build_simple_response_header(ResponseCode code,
+                                                 std::string_view content_type,
+                                                 std::size_t body_size)
         {
-            struct Cache {
-                ResponseCode code = ResponseCode::invalid;
-                std::string content_type;
-                std::size_t body_size = static_cast<std::size_t>(-1);
-                std::string header;
-            };
-
             const auto fast_line = fast_status_line(code);
             if (fast_line.empty()) {
                 return {};
-            }
-
-            thread_local Cache cache;
-            if (cache.code == code &&
-                cache.body_size == body_size &&
-                cache.content_type.size() == content_type.size() &&
-                std::string_view(cache.content_type) == content_type) {
-                return cache.header;
             }
 
             char length_buf[32];
@@ -66,63 +51,20 @@ namespace yuan::net::http
             }
             const std::string_view length_text(length_buf, static_cast<std::size_t>(length_end - length_buf));
 
-            cache.code = code;
-            cache.content_type.assign(content_type);
-            cache.body_size = body_size;
-            cache.header.clear();
-            cache.header.reserve(fast_line.size() +
-                                 std::string_view("Content-Type: ").size() + content_type.size() + 2 +
-                                 std::string_view("Content-Length: ").size() + length_text.size() + 4);
-            cache.header.append(fast_line);
+            std::string header;
+            header.reserve(fast_line.size() +
+                           std::string_view("Content-Type: ").size() + content_type.size() + 2 +
+                           std::string_view("Content-Length: ").size() + length_text.size() + 4);
+            header.append(fast_line);
             if (!content_type.empty()) {
-                cache.header.append("Content-Type: ");
-                cache.header.append(content_type);
-                cache.header.append("\r\n");
+                header.append("Content-Type: ");
+                header.append(content_type);
+                header.append("\r\n");
             }
-            cache.header.append("Content-Length: ");
-            cache.header.append(length_text);
-            cache.header.append("\r\n\r\n");
-            return cache.header;
-        }
-
-        std::string_view cached_simple_response_payload(ResponseCode code,
-                                                        std::string_view content_type,
-                                                        std::string_view body)
-        {
-            constexpr std::size_t kMaxCachedPayloadBodySize = 256;
-            if (body.size() > kMaxCachedPayloadBodySize) {
-                return {};
-            }
-
-            const auto header = cached_simple_response_header(code, content_type, body.size());
-            if (header.empty()) {
-                return {};
-            }
-
-            struct Cache {
-                ResponseCode code = ResponseCode::invalid;
-                std::string content_type;
-                std::string body;
-                std::string payload;
-            };
-
-            thread_local Cache cache;
-            if (cache.code == code &&
-                cache.content_type.size() == content_type.size() &&
-                std::string_view(cache.content_type) == content_type &&
-                cache.body.size() == body.size() &&
-                std::string_view(cache.body) == body) {
-                return cache.payload;
-            }
-
-            cache.code = code;
-            cache.content_type.assign(content_type);
-            cache.body.assign(body);
-            cache.payload.clear();
-            cache.payload.reserve(header.size() + body.size());
-            cache.payload.append(header);
-            cache.payload.append(body);
-            return cache.payload;
+            header.append("Content-Length: ");
+            header.append(length_text);
+            header.append("\r\n\r\n");
+            return header;
         }
     }
 
@@ -165,24 +107,51 @@ namespace yuan::net::http
         }
 
         if (headers_.empty()) {
-            if (const auto cached_payload = cached_simple_response_payload(respCode_, content_type, body);
-                !cached_payload.empty()) {
-                conn->write_raw_and_flush(cached_payload);
-                headers_sent_ = true;
-                return;
-            }
-
-            if (const auto cached_header = cached_simple_response_header(respCode_, content_type, body.size());
-                !cached_header.empty()) {
-                thread_local std::string payload;
-                const std::size_t payload_size = cached_header.size() + body.size();
-                payload.clear();
-                if (payload.capacity() < payload_size) {
-                    payload.reserve(payload_size);
+            const auto fast_line = fast_status_line(respCode_);
+            if (!fast_line.empty()) {
+                char length_buf[32];
+                auto [length_end, ec] = std::to_chars(length_buf, length_buf + sizeof(length_buf), body.size());
+                if (ec == std::errc{}) {
+                    const std::string_view length_text(length_buf, static_cast<std::size_t>(length_end - length_buf));
+                    constexpr std::string_view kContentTypePrefix = "Content-Type: ";
+                    constexpr std::string_view kContentLengthPrefix = "Content-Length: ";
+                    constexpr std::string_view kCrLf = "\r\n";
+                    constexpr std::string_view kHeaderEnd = "\r\n\r\n";
+                    const std::size_t total_size =
+                        fast_line.size() +
+                        (content_type.empty() ? 0 : (kContentTypePrefix.size() + content_type.size() + kCrLf.size())) +
+                        kContentLengthPrefix.size() + length_text.size() + kHeaderEnd.size() +
+                        body.size();
+                    if (total_size <= 2048) {
+                        char stack_buf[2048];
+                        char *p = stack_buf;
+                        auto copy_sv = [&p](std::string_view sv) noexcept {
+                            if (!sv.empty()) {
+                                std::memcpy(p, std::data(sv), sv.size());
+                                p += sv.size();
+                            }
+                        };
+                        copy_sv(fast_line);
+                        if (!content_type.empty()) {
+                            copy_sv(kContentTypePrefix);
+                            copy_sv(content_type);
+                            copy_sv(kCrLf);
+                        }
+                        copy_sv(kContentLengthPrefix);
+                        copy_sv(length_text);
+                        copy_sv(kHeaderEnd);
+                        copy_sv(body);
+                        conn->write_raw_and_flush(std::string_view(stack_buf, total_size));
+                        headers_sent_ = true;
+                        return;
+                    }
                 }
-                payload.append(cached_header);
-                payload.append(body);
-                conn->write_raw_and_flush(payload);
+            }
+            if (auto header = build_simple_response_header(respCode_, content_type, body.size());
+                !header.empty()) {
+                header.reserve(header.size() + body.size());
+                header.append(body);
+                conn->write_raw_and_flush(header);
                 headers_sent_ = true;
                 return;
             }
@@ -222,11 +191,8 @@ namespace yuan::net::http
             payload_size += item.first.size() + 2 + item.second.size() + 2;
         }
 
-        thread_local std::string payload;
-        payload.clear();
-        if (payload.capacity() < payload_size) {
-            payload.reserve(payload_size);
-        }
+        std::string payload;
+        payload.reserve(payload_size);
         if (!fast_line.empty()) {
             payload.append(fast_line);
         } else {
@@ -309,11 +275,8 @@ namespace yuan::net::http
             header_size += item.first.size() + 2 + item.second.size() + 2;
         }
 
-        thread_local std::string header;
-        header.clear();
-        if (header.capacity() < header_size) {
-            header.reserve(header_size);
-        }
+        std::string header;
+        header.reserve(header_size);
         if (!fast_line.empty()) {
             header.append(fast_line);
         } else {

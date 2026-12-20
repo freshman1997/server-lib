@@ -56,7 +56,7 @@ namespace yuan::net::websocket
             }
 
             const uint32_t effective_window = window_ms == 0 ? DEFAULT_RATE_LIMIT_WINDOW_MS : window_ms;
-            const uint32_t now = base::time::now();
+            const uint32_t now = static_cast<uint32_t>(base::time::steady_now_ms());
             std::lock_guard<std::mutex> lock(rate_mutex_);
             auto &state = states[ip];
             if (state.window_start_ms == 0 || now < state.window_start_ms || now - state.window_start_ms >= effective_window) {
@@ -222,7 +222,8 @@ namespace yuan::net::websocket
                 data_->data_handler_->on_data(c, buf);
             };
             wsConn->on_connected_cb = [this](WebSocketConnection *c) {
-                c->try_set_heartbeat_timer(data_->listener_.runtime());
+                auto rt = data_->listener_.runtime();
+                c->try_set_heartbeat_timer(rt ? &*rt : nullptr);
                 data_->data_handler_->on_connected(c);
             };
             wsConn->on_close_cb = [this](WebSocketConnection *c) {

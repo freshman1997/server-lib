@@ -4,7 +4,6 @@
 #include "auth/ssh_auth_keyboard_interactive.h"
 #include "connection/ssh_port_forwarding.h"
 #include "crypto/ssh_crypto_openssl.h"
-#include "base/owner_ptr.h"
 
 #if YUAN_ENABLE_SSH_SFTP
 #include "sftp/ssh_sftp_subsystem.h"
@@ -14,8 +13,6 @@
 #include "transport/ssh_packet_codec.h"
 
 #include "event/event_loop.h"
-#include "net/channel/channel.h"
-#include "net/handler/select_handler.h"
 
 #include <algorithm>
 #include <cctype>
@@ -29,35 +26,6 @@ namespace yuan::net::ssh
 {
     namespace
     {
-        class SshPtyReadinessHandler final : public SelectHandler
-        {
-        public:
-            explicit SshPtyReadinessHandler(std::function<void()> on_read)
-                : on_read_(std::move(on_read))
-            {
-            }
-
-            void on_read_event() override
-            {
-                if (on_read_) {
-                    on_read_();
-                }
-            }
-
-            void on_write_event() override
-            {
-            }
-
-            void set_event_handler(EventHandler *eventHandler) override
-            {
-                event_handler_ = eventHandler;
-            }
-
-        private:
-            std::function<void()> on_read_;
-            EventHandler *event_handler_ = nullptr;
-        };
-
         bool contains_token_ci(const std::string & text, std::string_view token)
         {
             if (token.empty() || text.size() < token.size()) {
@@ -168,7 +136,7 @@ namespace yuan::net::ssh
                 file_system_ = std::make_unique<SshLocalFileSystem>(
                     sftp_root);
             }
-            auto *fs = yuan::base::owner_ptr(file_system_);
+            auto *fs = (file_system_).get();
             register_subsystem("sftp", [fs]()->std::unique_ptr<SshChannelHandler> {
                 return std::make_unique<SshSftpSubsystem>(fs);
             });
@@ -240,7 +208,7 @@ namespace yuan::net::ssh
             ctx.close();
             co_return;
         }
-        session->transport() = SshTransport(&algo_registry_, yuan::base::owner_ptr(crypto_), true);
+        session->transport() = SshTransport(&algo_registry_, (crypto_).get(), true);
 
         session->set_client_connection(ctx.connection());
         session->set_runtime(ctx.runtime_view());
@@ -357,65 +325,63 @@ namespace yuan::net::ssh
             }
         };
 
-        std::unique_ptr<EventLoop::ExternalFdRegistration> pty_readiness_registration;
+        FdWatch pty_readiness_watch;
         int pty_readiness_fd = -1;
         auto pty_readiness_active = [&]()->bool
         {
-            return pty_readiness_registration && pty_readiness_registration->active();
+            return pty_readiness_watch.active();
         };
         std::function<void()> refresh_pty_readiness_registration;
         refresh_pty_readiness_registration = [&]()
         {
-            auto *loop = ctx.runtime_view().event_loop();
+            auto loop = ctx.runtime_view().event_loop();
             if (!loop) {
-                pty_readiness_registration.reset();
+                pty_readiness_watch.reset();
                 pty_readiness_fd = -1;
                 return;
             }
 
             if (!session->has_any_client_pty_processes()) {
-                pty_readiness_registration.reset();
+                pty_readiness_watch.reset();
                 pty_readiness_fd = -1;
                 return;
             }
 
             const int current_fd = session->first_pty_master_fd();
             if (current_fd < 0) {
-                pty_readiness_registration.reset();
+                pty_readiness_watch.reset();
                 pty_readiness_fd = -1;
                 return;
             }
-            if (pty_readiness_registration && pty_readiness_registration->active() &&
-                pty_readiness_fd == current_fd) {
+            if (pty_readiness_watch.active() && pty_readiness_fd == current_fd) {
                 return;
             }
 
-            pty_readiness_registration.reset();
+            pty_readiness_watch.reset();
             pty_readiness_fd = current_fd;
-            auto *callback_loop = loop;
-            auto readiness_handler = std::make_shared<SshPtyReadinessHandler>([&, session, callback_loop]() {
-                if (session->state() == SshSession::State::disconnected) {
-                    return;
-                }
-                if (session->pump_all_pty_once(effective_handler)) {
-                    flush_outgoing_now();
-                }
-                if (callback_loop) {
-                    callback_loop->queue_in_loop([&]() {
-                        if (!session->has_any_pty_processes()) {
-                            pty_readiness_registration.reset();
-                            pty_readiness_fd = -1;
-                        } else {
-                            refresh_pty_readiness_registration();
-                        }
-                    });
-                }
-            });
-            pty_readiness_registration = loop->register_external_fd(
+            auto callback_loop = loop;
+            pty_readiness_watch = loop->watch_fd(
                 current_fd,
-                std::move(readiness_handler),
-                Channel::READ_EVENT);
-            if (!pty_readiness_registration) {
+                IoEvent::read,
+                [&, session, callback_loop](IoEvent) {
+                    if (session->state() == SshSession::State::disconnected) {
+                        return;
+                    }
+                    if (session->pump_all_pty_once(effective_handler)) {
+                        flush_outgoing_now();
+                    }
+                    if (callback_loop) {
+                        callback_loop->queue_in_loop([&]() {
+                            if (!session->has_any_pty_processes()) {
+                                pty_readiness_watch.reset();
+                                pty_readiness_fd = -1;
+                            } else {
+                                refresh_pty_readiness_registration();
+                            }
+                        });
+                    }
+                });
+            if (!pty_readiness_watch.active()) {
                 pty_readiness_fd = -1;
             }
         };
@@ -709,7 +675,7 @@ namespace yuan::net::ssh
         }
 
     session_end:
-        pty_readiness_registration.reset();
+        pty_readiness_watch.reset();
         pty_readiness_fd = -1;
         ctx.close();
         effective_handler->on_session_closed(session);
@@ -730,7 +696,7 @@ namespace yuan::net::ssh
             if (method_name == "password") {
                 session->authenticator().register_method(std::make_unique<SshAuthPassword>());
             } else if (method_name == "publickey") {
-                session->authenticator().register_method(std::make_unique<SshAuthPublickey>(yuan::base::owner_ptr(crypto_)));
+                session->authenticator().register_method(std::make_unique<SshAuthPublickey>((crypto_).get()));
             } else if (method_name == "keyboard-interactive") {
                 session->authenticator().register_method(std::make_unique<SshAuthKeyboardInteractive>());
             }

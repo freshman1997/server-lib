@@ -5,7 +5,6 @@
 #include "net/runtime/network_runtime.h"
 #include "net/socket/inet_address.h"
 #include "../common/close_code.h"
-#include "base/owner_ptr.h"
 #include "context.h"
 #include "session.h"
 #include "response_code.h"
@@ -15,8 +14,7 @@
 
 #if defined(WS_USE_SSL)
 #include "net/security/openssl.h"
-#include "net/connection/stream_transport.h"
-#include "coroutine/stream_io_awaitable.h"
+#include "coroutine/io_awaitable.h"
 #endif
 
 #include <cassert>
@@ -116,16 +114,15 @@ namespace yuan::net::websocket
 
 #if defined(WS_USE_SSL)
         if (data_->ssl_module_) {
-            auto *stream = dynamic_cast<StreamTransport *>(yuan::base::owner_ptr(conn));
-            auto *channel = stream ? stream->stream_channel() : nullptr;
-            if (!channel) {
+            const int fd = conn ? conn->native_fd() : -1;
+            if (fd < 0) {
                 if (data_->data_handler_) {
                     data_->data_handler_->on_close(nullptr);
                 }
                 co_return;
             }
 
-            auto sslHandler = data_->ssl_module_->create_handler(channel->get_fd(), SSLHandler::SSLMode::connector_);
+            auto sslHandler = data_->ssl_module_->create_handler(fd, SSLHandler::SSLMode::connector_);
             if (!sslHandler) {
                 if (data_->data_handler_) {
                     data_->data_handler_->on_close(nullptr);
@@ -245,7 +242,7 @@ namespace yuan::net::websocket
         }
 
         wsConn->set_state(WebSocketConnection::State::connected_);
-        wsConn->try_set_heartbeat_timer(yuan::base::owner_ptr(data_->owned_runtime_));
+        wsConn->try_set_heartbeat_timer((data_->owned_runtime_).get());
         if (wsConn->on_connected_cb) {
             wsConn->on_connected_cb(wsConn.get());
         }

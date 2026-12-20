@@ -1,7 +1,7 @@
 #include "content/parsers/multipart_content_parser.h"
 #include "base/time.h"
 #include "header_util.h"
-#include "base/utils/base64.h"
+#include "base/encoding/base64.h"
 #include "content/types.h"
 #include "content_type.h"
 #include "packet.h"

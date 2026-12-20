@@ -1,7 +1,7 @@
 #ifndef NET_FTP_CLIENT_RESPONSE_PARSER_H
 #define NET_FTP_CLIENT_RESPONSE_PARSER_H
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "client/context.h"
 
 #include <string_view>

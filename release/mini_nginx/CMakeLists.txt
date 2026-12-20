@@ -12,7 +12,7 @@ add_executable(mini_nginx
     mini_nginx_runtime.cpp
 )
 target_compile_features(mini_nginx PUBLIC cxx_std_20)
-target_link_libraries(mini_nginx PUBLIC App ServerServiceHttp)
+target_link_libraries(mini_nginx PUBLIC CoreApp ServerServiceHttp CoreRuntime)
 set_target_properties(mini_nginx PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${RELEASE_MINI_NGINX_OUTPUT_DIR}"
 )

@@ -1,6 +1,6 @@
 #ifndef __NET_HTTP_PACKET_PARSER_H__
 #define __NET_HTTP_PACKET_PARSER_H__
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 namespace yuan::net::http
 {

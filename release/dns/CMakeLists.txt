@@ -39,7 +39,7 @@ add_executable(release_dns_server
     dns_server_main.cpp
 )
 target_compile_features(release_dns_server PUBLIC cxx_std_20)
-target_link_libraries(release_dns_server PUBLIC Core DnsProto)
+target_link_libraries(release_dns_server PUBLIC CoreRuntime DnsProto)
 target_include_directories(release_dns_server PUBLIC
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/protocol/dns/include"

@@ -7,7 +7,7 @@ add_executable(release_ftp_server
     ftp_server_main.cpp
 )
 target_compile_features(release_ftp_server PUBLIC cxx_std_20)
-target_link_libraries(release_ftp_server PUBLIC Core FtpProto)
+target_link_libraries(release_ftp_server PUBLIC CoreRuntime FtpProto)
 target_include_directories(release_ftp_server PUBLIC
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/protocol/ftp/include"
@@ -23,7 +23,7 @@ add_executable(release_ftp_cli
     ftp_cli_main.cpp
 )
 target_compile_features(release_ftp_cli PUBLIC cxx_std_20)
-target_link_libraries(release_ftp_cli PUBLIC Core FtpProto)
+target_link_libraries(release_ftp_cli PUBLIC CoreRuntime FtpProto)
 target_include_directories(release_ftp_cli PUBLIC
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/protocol/ftp/include"

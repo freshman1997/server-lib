@@ -60,7 +60,7 @@ namespace yuan::net::shadowsocks
         void set_handler(ShadowsocksHandler *handler);
 
         const ShadowsocksServerConfig &config() const;
-        NetworkRuntime *runtime() const noexcept;
+        NonOwningPtr<NetworkRuntime> runtime() const noexcept;
 
     private:
         struct UdpAssociation

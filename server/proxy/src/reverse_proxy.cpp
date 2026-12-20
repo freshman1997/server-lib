@@ -25,7 +25,7 @@
 #include "response.h"
 #include "http_server.h"
 #include "timer/timer.h"
-#include "coroutine/connect_awaitable.h"
+#include "coroutine/io_awaitable.h"
 #include "net/async/async_connection_context.h"
 
 namespace yuan::net::http
@@ -941,7 +941,7 @@ namespace yuan::net::http
         if (!server || !proxy)
             return nullptr;
 
-        auto *runtime = server->runtime();
+        auto runtime = server->runtime();
         if (!runtime)
             return nullptr;
 
@@ -950,8 +950,8 @@ namespace yuan::net::http
             return nullptr;
         }
 
-        auto conn = create_stream_connection(sock.release());
-        runtime->register_connection(conn, make_non_owning_handler(proxy));
+        auto conn = create_stream_connection(std::move(*sock));
+        runtime->register_connection(conn, proxy->handler_owner());
 
         PooledConnection pc;
         pc.conn = &*conn;
@@ -965,12 +965,14 @@ namespace yuan::net::http
     HttpProxy::HttpProxy()
     {
         rng_.seed(static_cast<unsigned>(base::time::system_now_seconds()));
+        handler_owner_ = std::shared_ptr<HttpProxy>(this, [](HttpProxy *) {});
     }
 
     HttpProxy::HttpProxy(HttpServer * server)
         : server_(server)
     {
         rng_.seed(static_cast<unsigned>(base::time::system_now_seconds()));
+        handler_owner_ = std::shared_ptr<HttpProxy>(this, [](HttpProxy *) {});
     }
 
     HttpProxy::~HttpProxy()
@@ -1682,7 +1684,9 @@ namespace yuan::net::http
                                   pool->total_count(),
                                   attempt + 1,
                                   max_attempts);
-                    map_connections(clientConn->shared_from_this(), pooledConn->shared_from_this(), route_key, cache_key, cache_status);
+            map_connections(std::shared_ptr<Connection>(clientConn, [](Connection *) {}),
+                           std::shared_ptr<Connection>(pooledConn, [](Connection *) {}),
+                           route_key, cache_key, cache_status);
                     req->pack_and_send(pooledConn);
                     pooledConn->flush();
                     co_return;
@@ -1755,10 +1759,11 @@ namespace yuan::net::http
 
             auto remote_owner = connection;
             Connection *remoteConn = &*remote_owner;
-            server_->runtime()->register_connection(remote_owner, make_non_owning_handler(this));
+            server_->runtime()->register_connection(remote_owner, handler_owner());
 
             ++stats_.active_connections;
-            map_connections(clientConn->shared_from_this(), remote_owner, route_key, cache_key, cache_status);
+            map_connections(std::shared_ptr<Connection>(clientConn, [](Connection *) {}),
+                           remote_owner, route_key, cache_key, cache_status);
             req->pack_and_send(remoteConn);
             yuan::net::AsyncConnectionContext remote_ctx(remote_owner, server_->runtime()->runtime_view());
             auto write_result = co_await remote_ctx.flush_async(
@@ -2122,10 +2127,11 @@ namespace yuan::net::http
 
         auto remote_owner = connect_result.connection;
         Connection *remoteConn = &*remote_owner;
-        server_->runtime()->register_connection(remote_owner, make_non_owning_handler(this));
+        server_->runtime()->register_connection(remote_owner, handler_owner());
 
         ++stats_.active_connections;
-        map_connections(clientConn->shared_from_this(), remote_owner, route_key);
+        map_connections(std::shared_ptr<Connection>(clientConn, [](Connection *) {}),
+                       remote_owner, route_key);
 
         req->pack_and_send(remoteConn);
         remoteConn->flush();

@@ -304,7 +304,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    const auto shutdown_check = runtime.schedule_periodic_forever(20, 20, [&runtime]() {
+    const auto shutdown_check = runtime.schedule_periodic(20, 20, [&runtime]() {
         if (!g_running) {
             runtime.stop();
         }

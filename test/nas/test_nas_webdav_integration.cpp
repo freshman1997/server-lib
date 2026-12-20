@@ -1,6 +1,6 @@
 #include "nas/nas.h"
 
-#include "base/utils/base64.h"
+#include "base/encoding/base64.h"
 #include "http/http_service.h"
 
 #ifdef _WIN32
@@ -192,6 +192,27 @@ namespace
         return true;
     }
 
+    std::size_t find_ci(std::string_view haystack, std::string_view needle)
+    {
+        if (needle.empty() || needle.size() > haystack.size()) {
+            return std::string::npos;
+        }
+        for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+            bool match = true;
+            for (std::size_t j = 0; j < needle.size(); ++j) {
+                if (std::tolower(static_cast<unsigned char>(haystack[i + j])) !=
+                    std::tolower(static_cast<unsigned char>(needle[j]))) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                return i;
+            }
+        }
+        return std::string::npos;
+    }
+
     std::string recv_response(socket_t s)
     {
         std::string out;
@@ -206,15 +227,16 @@ namespace
             out.append(buf, static_cast<std::size_t>(rc));
             const auto header_end = out.find("\r\n\r\n");
             if (header_end != std::string::npos) {
-                const auto len_pos = out.find("content-length:");
-                if (len_pos != std::string::npos && len_pos < header_end) {
+                const std::string_view headers_view(out.data(), header_end);
+                const auto len_pos = find_ci(headers_view, "content-length:");
+                if (len_pos != std::string::npos) {
                     const auto len_end = out.find("\r\n", len_pos);
                     const auto len_text = out.substr(len_pos + 15, len_end - (len_pos + 15));
                     const auto body_len = static_cast<std::size_t>(std::stoull(len_text));
                     if (out.size() >= header_end + 4 + body_len) {
                         break;
                     }
-                } else if (out.find("connection: keep-alive") == std::string::npos) {
+                } else if (find_ci(headers_view, "connection: keep-alive") == std::string::npos) {
                     break;
                 }
             }
@@ -341,7 +363,7 @@ int main()
         "Connection: close\r\n\r\n";
     const auto large_get_resp = http_roundtrip(port, large_get);
     check(large_get_resp.find("200") != std::string::npos, "authorized large GET should return 200");
-    check(large_get_resp.find("content-length: " + std::to_string(large_body.size())) != std::string::npos,
+    check(find_ci(large_get_resp, "content-length: " + std::to_string(large_body.size())) != std::string::npos,
           "large GET should advertise full content length");
     check(large_get_resp.size() >= large_body.size(), "large GET should stream response body");
 
@@ -393,7 +415,7 @@ int main()
     const auto lock_resp = http_roundtrip(port, lock_req);
     check(lock_resp.find("200") != std::string::npos, "authorized LOCK should return 200");
     std::string lock_token;
-    const auto lt_pos = lock_resp.find("lock-token:");
+    const auto lt_pos = find_ci(lock_resp, "lock-token:");
     if (lt_pos != std::string::npos) {
         const auto lt_end = lock_resp.find("\r\n", lt_pos);
         lock_token = lock_resp.substr(lt_pos + 11, lt_end - (lt_pos + 11));

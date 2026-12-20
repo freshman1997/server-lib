@@ -1,4 +1,4 @@
-#include "eventbus/event_bus.h"
+#include "base/eventbus/event_bus.h"
 #include "event/event_loop.h"
 #include "http/http_service.h"
 #include "log.h"
@@ -18,12 +18,14 @@
 #include "net/socket/listen_options.h"
 #include "response.h"
 #include "net/socket/socket_ops.h"
-#include "runtime_context.h"
-#include "platform/native_platform.h"
+#include "app/runtime_context.h"
+#include "base/platform.h"
 #include "timer/timer_manager_factory.h"
 
 #include <algorithm>
 #include <atomic>
+#include <barrier>
+#include <charconv>
 #include <cerrno>
 #include <chrono>
 #include <cctype>
@@ -181,8 +183,15 @@ namespace
         int flag = 1;
 #ifdef _WIN32
         (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&flag), sizeof(flag));
+        const DWORD timeout_ms = 1000;
+        const auto *timeout = reinterpret_cast<const char *>(&timeout_ms);
+        (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, timeout, sizeof(timeout_ms));
+        (void)::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, timeout, sizeof(timeout_ms));
 #else
         (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &flag, sizeof(flag));
+        const timeval timeout{1, 0};
+        (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        (void)::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 #endif
     }
 
@@ -516,6 +525,9 @@ namespace
             return false;
         }
 
+        if (!buffer.starts_with("HTTP/1.1 200 ") && !buffer.starts_with("HTTP/1.0 200 ")) {
+            return false;
+        }
         const auto header_block = buffer.substr(0, header_end_pos);
         const auto content_length_header = find_case_insensitive(header_block, "Content-Length:");
         if (content_length_header == std::string::npos || content_length_header > header_end_pos) {
@@ -529,7 +541,11 @@ namespace
         if (value_end == std::string::npos) {
             return false;
         }
-        const auto body_size = static_cast<std::size_t>(std::stoul(buffer.substr(value_start, value_end - value_start)));
+        std::size_t body_size = 0;
+        const auto length = std::from_chars(buffer.data() + value_start, buffer.data() + value_end, body_size);
+        if (length.ec != std::errc{} || length.ptr != buffer.data() + value_end || body_size != kBenchmarkBodySize) {
+            return false;
+        }
         const auto response_size = header_end_pos + 4 + body_size;
 
         while (buffer.size() < response_size) {
@@ -541,6 +557,9 @@ namespace
             buffer.append(chunk, static_cast<std::size_t>(rc));
         }
 
+        if (buffer.compare(header_end_pos + 4, body_size, kBenchmarkBody) != 0) {
+            return false;
+        }
         buffer.erase(0, response_size);
         return true;
     }
@@ -696,13 +715,7 @@ namespace
         static std::unique_ptr<RuntimeBundle> make_runtime()
         {
             auto bundle = std::make_unique<RuntimeBundle>();
-            bundle->poller = std::make_unique<yuan::net::SelectPoller>();
-            if (!bundle->poller->init()) {
-                return nullptr;
-            }
-            bundle->timer_manager = yuan::timer::create_timer_manager(yuan::timer::TimerBackend::heap);
-            bundle->loop = std::make_unique<yuan::net::EventLoop>(bundle->poller.get(), bundle->timer_manager.get());
-            bundle->runtime = std::make_unique<yuan::net::NetworkRuntime>(bundle->loop.get(), bundle->timer_manager.get());
+            bundle->runtime = std::make_unique<yuan::net::NetworkRuntime>(yuan::timer::TimerBackend::heap);
             return bundle;
         }
 
@@ -865,7 +878,7 @@ namespace
     {
         std::vector<std::unique_ptr<yuan::net::NetworkRuntime>> runtimes;
         std::vector<std::unique_ptr<yuan::net::StreamAcceptor>> acceptors;
-        std::vector<std::unique_ptr<YuanRawConnectionHandler>> handlers;
+        std::vector<std::shared_ptr<YuanRawConnectionHandler>> handlers;
         std::vector<std::thread> threads;
 
         bool start(uint16_t port, std::size_t worker_count)
@@ -883,8 +896,8 @@ namespace
 
             for (std::size_t i = 0; i < count; ++i) {
                 auto runtime = std::make_unique<yuan::net::NetworkRuntime>();
-                auto socket = std::make_unique<yuan::net::Socket>("127.0.0.1", port);
-                if (!socket->valid()) {
+                yuan::net::Socket socket("127.0.0.1", port);
+                if (!socket.valid()) {
                     stop();
                     return false;
                 }
@@ -892,23 +905,20 @@ namespace
                 yuan::net::ListenOptions options;
                 options.reuse_port = count > 1;
                 options.backlog = 4096;
-                if (!socket->apply_listen_options(options) || !socket->bind()) {
+                if (!socket.apply_listen_options(options) || !socket.bind()) {
                     stop();
                     return false;
                 }
 
-                auto acceptor = std::unique_ptr<yuan::net::StreamAcceptor>(yuan::net::create_stream_acceptor(socket.release()));
+                auto acceptor = yuan::net::create_stream_acceptor(std::move(socket));
                 if (!acceptor || !acceptor->listen(options.backlog)) {
                     stop();
                     return false;
                 }
 
-                auto handler = std::make_unique<YuanRawConnectionHandler>();
-                acceptor->set_connection_handler(yuan::net::make_non_owning_handler(handler.get()));
-                acceptor->set_event_handler(runtime->event_loop());
-                if (auto *channel = acceptor->listener_channel()) {
-                    runtime->update_channel(channel);
-                }
+                auto handler = std::make_shared<YuanRawConnectionHandler>();
+                acceptor->set_connection_handler(handler);
+                acceptor->set_event_loop(&runtime->event_loop());
 
                 handlers.push_back(std::move(handler));
                 acceptors.push_back(std::move(acceptor));
@@ -950,7 +960,8 @@ namespace
     bool start_yuan_server(YuanServer &server,
                            uint16_t port,
                            std::size_t worker_count,
-                           bool use_iocp_backend = false)
+                           bool use_iocp_backend = false,
+                           int handler_threads = 1)
     {
         auto log_registry = yuan::log::LogRegistry::get_instance();
         log_registry->disable_file_log();
@@ -967,30 +978,38 @@ namespace
             auto runtime = std::make_unique<yuan::net::NetworkRuntime>();
 
             yuan::net::http::HttpServerConfig cfg;
+            cfg.thread_pool_size = handler_threads;
             cfg.enable_ssl = false;
             cfg.enable_cors = false;
             cfg.enable_keep_alive = true;
             if (use_iocp_backend) {
                 cfg.listen_options.use_iocp = true;
                 cfg.listen_options.iocp_worker_count = worker_count;
+                if (worker_count > 1) {
+                    cfg.listen_options.scheduling_mode = yuan::net::ListenSchedulingMode::affinity;
+                    cfg.listen_options.shard_count = worker_count;
+                }
+                if (handler_threads > 0) {
+                    cfg.thread_pool_size = static_cast<int>(worker_count) * handler_threads;
+                }
             }
             auto service = std::make_unique<yuan::server::HttpService>(port, cfg);
 
             yuan::app::RuntimeContext context;
-            context.app_name = "http-worker-pool-benchmark";
-            context.run_mode = yuan::app::RunMode::multi_process;
-            context.worker_threads = worker_count;
-            context.runtime_worker_count = worker_count;
-            context.worker_index = i;
-            context.is_worker_process = true;
-            context.active_service_name = "http";
-            context.service_index = 0;
-            context.service_instance_index = i;
-            context.service_instance_count = service_count;
-            context.listener_reuse_port = !use_iocp_backend && worker_count > 1;
-            context.shared_runtime = runtime.get();
-            context.event_bus = bus;
-            service->set_runtime_context(context);
+            context.config.app_name = "http-worker-pool-benchmark";
+            context.config.run_mode = yuan::app::RunMode::multi_process;
+            context.config.worker_count = worker_count;
+            context.worker.worker_count = worker_count;
+            context.worker.worker_index = i;
+            context.worker.is_worker_process = true;
+            context.service.service_name = "http";
+            context.service.service_index = 0;
+            context.service.instance_index = i;
+            context.service.instance_count = service_count;
+            context.service.listener_reuse_port = !use_iocp_backend && worker_count > 1;
+            context.services.shared_runtime = runtime.get();
+            context.services.event_bus = bus;
+            service->on_attach(context);
 
             service->server().on("/bench", [](yuan::net::http::HttpRequest *,
                                                yuan::net::http::HttpResponse *resp) {
@@ -1033,13 +1052,7 @@ namespace
         static std::unique_ptr<RuntimeBundle> make_runtime()
         {
             auto bundle = std::make_unique<RuntimeBundle>();
-            bundle->poller = std::make_unique<yuan::net::SelectPoller>();
-            if (!bundle->poller->init()) {
-                return nullptr;
-            }
-            bundle->timer_manager = yuan::timer::create_timer_manager(yuan::timer::TimerBackend::heap);
-            bundle->loop = std::make_unique<yuan::net::EventLoop>(bundle->poller.get(), bundle->timer_manager.get());
-            bundle->runtime = std::make_unique<yuan::net::NetworkRuntime>(bundle->loop.get(), bundle->timer_manager.get());
+            bundle->runtime = std::make_unique<yuan::net::NetworkRuntime>(yuan::timer::TimerBackend::heap);
             return bundle;
         }
 
@@ -1070,20 +1083,20 @@ namespace
                 auto service = std::make_unique<yuan::server::HttpService>(port, cfg);
 
                 yuan::app::RuntimeContext context;
-                context.app_name = "http-worker-pool-benchmark";
-                context.run_mode = yuan::app::RunMode::multi_process;
-                context.worker_threads = worker_count;
-                context.runtime_worker_count = worker_count;
-                context.worker_index = i;
-                context.is_worker_process = true;
-                context.active_service_name = "http";
-                context.service_index = 0;
-                context.service_instance_index = i;
-                context.service_instance_count = count;
-                context.listener_reuse_port = count > 1;
-                context.shared_runtime = runtime->runtime.get();
-                context.event_bus = bus;
-                service->set_runtime_context(context);
+                context.config.app_name = "http-worker-pool-benchmark";
+                context.config.run_mode = yuan::app::RunMode::multi_process;
+                context.config.worker_count = worker_count;
+                context.worker.worker_count = worker_count;
+                context.worker.worker_index = i;
+                context.worker.is_worker_process = true;
+                context.service.service_name = "http";
+                context.service.service_index = 0;
+                context.service.instance_index = i;
+                context.service.instance_count = count;
+                context.service.listener_reuse_port = count > 1;
+                context.services.shared_runtime = runtime->runtime.get();
+                context.services.event_bus = bus;
+                service->on_attach(context);
 
                 service->server().on("/bench", [](yuan::net::http::HttpRequest *,
                                                    yuan::net::http::HttpResponse *resp) {
@@ -1189,8 +1202,8 @@ namespace
                 }
                 evhttp_set_gencb(worker->http, libevent_http_cb, nullptr);
 
-                const int fd = create_reuse_port_listener(port, worker_count > 1);
-                if (fd < 0) {
+                const socket_t fd = create_reuse_port_listener(port, worker_count > 1);
+                if (fd == kInvalidSocket) {
                     stop();
                     return false;
                 }
@@ -1447,6 +1460,9 @@ namespace
                     connection->set_user_data(state);
                 }
 
+                // notify_read also buffers the bytes on the connection. This
+                // callback consumes the supplied span instead of a read awaiter.
+                connection->clear_input_buffer();
                 state->input.append(data, size);
                 for (;;) {
                     const auto request_end = state->input.find("\r\n\r\n");
@@ -1583,7 +1599,7 @@ namespace
                 response->append_output_body_nocopy(body.data(), body.size());
             });
 
-            return server->start(port) == 0;
+            return server->start("127.0.0.1", port) == 0;
         }
 
         void stop()
@@ -1646,6 +1662,9 @@ namespace
             if (name == "yuan_iocp") {
                 return start_yuan_server(yuan, port, worker_count, true);
             }
+            if (name == "yuan_inline" || name == "yuan_iocp_inline") {
+                return start_yuan_server(yuan, port, worker_count, name == "yuan_iocp_inline", 0);
+            }
 #ifdef YUAN_BENCH_WITH_LIBEVENT
             if (name == "libevent") {
                 return libevent.start(port, worker_count);
@@ -1687,7 +1706,8 @@ namespace
 
         void stop()
         {
-            if (implementation == "yuan" || implementation == "yuan_iocp") {
+            if (implementation == "yuan" || implementation == "yuan_iocp" ||
+                implementation == "yuan_inline" || implementation == "yuan_iocp_inline") {
                 yuan.stop();
             }
             else if (implementation == "yuan_select") {
@@ -1741,10 +1761,26 @@ namespace
         }
     };
 
-    std::uint64_t run_load(uint16_t port, std::size_t concurrency, std::chrono::seconds duration)
+    struct LoadStats
     {
-        std::atomic_bool stop{false};
-        std::atomic<std::uint64_t> requests{0};
+        std::vector<std::int64_t> latency_us;
+        std::uint64_t connect_errors = 0, send_errors = 0, response_errors = 0, warmup_errors = 0;
+        std::uint64_t overrun = 0;
+
+        std::int64_t percentile(std::size_t p) const
+        {
+            return latency_us.empty() ? 0 : latency_us[(latency_us.size() * p + 99) / 100 - 1];
+        }
+    };
+
+    LoadStats run_load(uint16_t port, std::size_t concurrency, std::chrono::seconds duration)
+    {
+        std::vector<LoadStats> stats(concurrency);
+        Clock::time_point start, end;
+        std::barrier ready(static_cast<std::ptrdiff_t>(concurrency), [&]() noexcept {
+            start = Clock::now() + std::chrono::milliseconds(500);
+            end = start + duration;
+        });
         std::vector<std::thread> clients;
         clients.reserve(concurrency);
         const std::string request =
@@ -1753,36 +1789,58 @@ namespace
             "Connection: keep-alive\r\n\r\n";
 
         for (std::size_t i = 0; i < concurrency; ++i) {
-            clients.emplace_back([&]() {
+            clients.emplace_back([&, i]() {
+                auto &s = stats[i];
+                s.latency_us.reserve(200000 * duration.count() / concurrency);
                 std::string read_buffer;
-                socket_t fd = kInvalidSocket;
-                while (!stop.load(std::memory_order_relaxed)) {
+                socket_t fd = connect_loopback(port);
+                if (fd == kInvalidSocket) ++s.warmup_errors;
+                ready.arrive_and_wait();
+                while (Clock::now() < end) {
+                    const auto before = Clock::now();
+                    const bool measuring = before >= start;
                     if (fd == kInvalidSocket) {
                         fd = connect_loopback(port);
                         if (fd == kInvalidSocket) {
+                            ++(measuring ? s.connect_errors : s.warmup_errors);
                             continue;
                         }
                         read_buffer.clear();
                     }
-                    if (!send_all(fd, request) || !recv_one_response(fd, read_buffer)) {
+                    const bool sent = send_all(fd, request);
+                    if (!sent || !recv_one_response(fd, read_buffer)) {
+                        ++(measuring ? (sent ? s.response_errors : s.send_errors) : s.warmup_errors);
                         close_socket(fd);
                         fd = kInvalidSocket;
                         continue;
                     }
-                    requests.fetch_add(1, std::memory_order_relaxed);
+                    const auto after = Clock::now();
+                    if (measuring && after < end) {
+                        s.latency_us.push_back(std::chrono::duration_cast<std::chrono::microseconds>(after - before).count());
+                    } else if (measuring) {
+                        ++s.overrun;
+                    }
                 }
                 close_socket(fd);
             });
         }
 
-        std::this_thread::sleep_for(duration);
-        stop.store(true, std::memory_order_release);
+        LoadStats total;
         for (auto &client : clients) {
             if (client.joinable()) {
                 client.join();
             }
         }
-        return requests.load(std::memory_order_acquire);
+        for (const auto &s : stats) {
+            total.latency_us.insert(total.latency_us.end(), s.latency_us.begin(), s.latency_us.end());
+            total.connect_errors += s.connect_errors;
+            total.send_errors += s.send_errors;
+            total.response_errors += s.response_errors;
+            total.warmup_errors += s.warmup_errors;
+            total.overrun += s.overrun;
+        }
+        std::sort(total.latency_us.begin(), total.latency_us.end());
+        return total;
     }
 }
 
@@ -1831,19 +1889,22 @@ int main(int argc, char **argv)
 
     std::cout << "http worker-pool benchmark implementation=" << implementation << " workers=" << worker_count
               << " duration_s=" << duration.count() << '\n';
-    std::cout << "concurrency,requests,requests_per_second\n";
+    std::cout << "concurrency,requests,requests_per_second,p50_us,p99_us,max_us,connect_errors,send_errors,response_errors,warmup_errors,overrun\n";
     double best_rps = 0.0;
     std::size_t best_concurrency = 0;
     for (const auto concurrency : concurrencies) {
-        const auto started = Clock::now();
-        const auto requests = run_load(port, concurrency, duration);
-        const auto elapsed = std::chrono::duration_cast<std::chrono::duration<double>>(Clock::now() - started).count();
+        const auto stats = run_load(port, concurrency, duration);
+        const auto requests = stats.latency_us.size();
+        const auto elapsed = duration.count();
         const auto rps = elapsed > 0.0 ? static_cast<double>(requests) / elapsed : 0.0;
         if (rps > best_rps) {
             best_rps = rps;
             best_concurrency = concurrency;
         }
-        std::cout << concurrency << ',' << requests << ',' << rps << '\n';
+        std::cout << concurrency << ',' << requests << ',' << rps << ',' << stats.percentile(50) << ','
+                  << stats.percentile(99) << ',' << stats.percentile(100) << ',' << stats.connect_errors << ','
+                  << stats.send_errors << ',' << stats.response_errors << ',' << stats.warmup_errors << ','
+                  << stats.overrun << std::endl;
     }
     std::cout << "best_concurrency=" << best_concurrency << " best_requests_per_second=" << best_rps << '\n';
 

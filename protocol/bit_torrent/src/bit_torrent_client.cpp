@@ -6,7 +6,6 @@
 #include "structure/bencoding.h"
 #include "peer_wire/peer_connection.h"
 #include "timer/timer.h"
-#include "base/owner_ptr.h"
 #include "base/time.h"
 
 #include <cstdio>
@@ -45,7 +44,7 @@ namespace yuan::net::bit_torrent
         stop();
     }
 
-    NatManager *BitTorrentClient::get_nat_manager()
+    NonOwningPtr<NatManager> BitTorrentClient::get_nat_manager()
     {
         return runtime_coordinator_ ? runtime_coordinator_->get_nat_manager() : nullptr;
     }
@@ -205,7 +204,7 @@ namespace yuan::net::bit_torrent
 
                 if (!piece_state_.is_complete()) {
                     active_peer->send_interested();
-                    request_next_block(yuan::base::owner_ptr(active_peer));
+                    request_next_block((active_peer).get());
                 }
             }
 
@@ -321,7 +320,7 @@ namespace yuan::net::bit_torrent
 
     void BitTorrentClient::bind_metadata_callback()
     {
-        auto *nat = runtime_coordinator_ ? runtime_coordinator_->get_nat_manager() : nullptr;
+        auto nat = runtime_coordinator_ ? runtime_coordinator_->get_nat_manager() : nullptr;
         if (!nat)
             return;
 
@@ -361,7 +360,7 @@ namespace yuan::net::bit_torrent
 
         if (!runtime_) {
             owned_runtime_ = std::make_unique<NetworkRuntime>();
-            runtime_ = yuan::base::owner_ptr(owned_runtime_);
+            runtime_ = (owned_runtime_).get();
         }
 
         download_budget_bytes_ = 0.0;
@@ -482,7 +481,7 @@ namespace yuan::net::bit_torrent
 
             if (piece_state_.is_endgame() && runtime_coordinator_) {
                 for (const auto &active_peer : runtime_coordinator_->get_active_peers()) {
-                    if (active_peer && yuan::base::owner_ptr(active_peer) != peer) {
+                    if (active_peer && (active_peer).get() != peer) {
                         active_peer->send_cancel(piece_index, offset, length);
                     }
                 }
@@ -503,7 +502,7 @@ namespace yuan::net::bit_torrent
 
                 if (piece_state_.is_endgame() || piece_state_.is_complete()) {
                     for (const auto &active_peer : runtime_coordinator_->get_active_peers()) {
-                        if (active_peer && yuan::base::owner_ptr(active_peer) != peer) {
+                        if (active_peer && (active_peer).get() != peer) {
                             active_peer->send_cancel(piece_index, offset, length);
                         }
                     }
@@ -546,7 +545,7 @@ namespace yuan::net::bit_torrent
 
         const auto peers = runtime_coordinator_ ? runtime_coordinator_->get_active_peers() : std::vector<std::shared_ptr<PeerConnection> >{};
         const auto *piece_availability = piece_availability_cache(peers);
-        const auto max_active_pieces = compute_max_active_pieces(yuan::base::owner_ptr(runtime_coordinator_));
+        const auto max_active_pieces = compute_max_active_pieces((runtime_coordinator_).get());
         const auto now_ms = base::time::steady_now_ms();
         while (peer->pending_request_count() < peer->request_window_size()) {
             if (download_limit_kbps_ > 0 && download_budget_bytes_ < 1024.0) {
@@ -584,7 +583,7 @@ namespace yuan::net::bit_torrent
         }
 
         for (const auto &peer : runtime_coordinator_->get_active_peers()) {
-            request_next_block(yuan::base::owner_ptr(peer));
+            request_next_block((peer).get());
         }
     }
 
@@ -760,7 +759,7 @@ namespace yuan::net::bit_torrent
         if (!timed_out.empty()) {
             for (const auto &peer : peers) {
                 if (peer && peer->can_download()) {
-                    request_next_block(yuan::base::owner_ptr(peer));
+                    request_next_block((peer).get());
                 }
             }
         }

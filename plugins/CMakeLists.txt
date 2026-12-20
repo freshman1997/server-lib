@@ -9,6 +9,8 @@ add_subdirectory(quickjs_wrap)
 add_subdirectory(typescript)
 
 add_subdirectory(host)
-add_subdirectory(bridge)
+if (TARGET ServerServices)
+    add_subdirectory(bridge)
+endif()
 
 add_subdirectory(examples)

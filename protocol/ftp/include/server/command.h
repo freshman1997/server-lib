@@ -5,7 +5,6 @@
 #include <unordered_map>
 
 #include "common/def.h"
-#include "singleton/singleton.h"
 
 namespace yuan::net::ftp
 {
@@ -62,9 +61,15 @@ namespace yuan::net::ftp
         virtual std::string get_command_name() = 0;
     };
 
-    class CommandFactory : public singleton::Singleton<CommandFactory>, public std::enable_shared_from_this<CommandFactory>
+    class CommandFactory : public std::enable_shared_from_this<CommandFactory>
     {
     public:
+        static std::shared_ptr<CommandFactory> get_instance()
+        {
+            static auto instance = std::make_shared<CommandFactory>();
+            return instance;
+        }
+
         ~CommandFactory();
         Command *find_command(const std::string &cmd);
         bool register_command(Command *cmdImpl);

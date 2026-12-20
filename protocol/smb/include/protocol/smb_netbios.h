@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <vector>
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 using ByteBuffer = ::yuan::buffer::ByteBuffer;
 

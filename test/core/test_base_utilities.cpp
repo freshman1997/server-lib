@@ -1,6 +1,6 @@
 #include "base/algorithm/bloom_filter.h"
 #include "base/algorithm/consistent_hash.h"
-#include "base/algorithm/scope_guard.h"
+#include "base/scope_guard.h"
 #include "base/algorithm/top_k.h"
 #include "base/algorithm/wildcard_match.h"
 #include "base/container/bounded_queue.h"

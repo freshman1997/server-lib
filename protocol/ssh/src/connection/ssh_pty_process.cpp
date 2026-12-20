@@ -1,5 +1,5 @@
 #include "connection/ssh_pty_process.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 
 #include <cerrno>
 #include <clocale>

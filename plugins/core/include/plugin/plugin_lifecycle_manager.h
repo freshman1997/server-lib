@@ -1,6 +1,7 @@
 #ifndef __YUAN_PLUGIN_PLUGIN_LIFECYCLE_MANAGER_H__
 #define __YUAN_PLUGIN_PLUGIN_LIFECYCLE_MANAGER_H__
 
+#include "base/non_owning_ptr.h"
 #include "plugin/plugin_call_guard.h"
 #include "plugin/plugin_state.h"
 
@@ -49,7 +50,7 @@ namespace yuan::plugin
             ~CallLease();
 
             explicit operator bool() const { return manager_ != nullptr; }
-            Plugin *plugin() const { return plugin_; }
+            NonOwningPtr<Plugin> plugin() const { return plugin_; }
             PluginState state() const { return state_; }
 
         private:

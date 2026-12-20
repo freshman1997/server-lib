@@ -1,7 +1,5 @@
 #include "repl.h"
 #include "formatter.h"
-#include "value/error_value.h"
-
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,8 +14,8 @@
 #endif
 
 #include "logger.h"
-#include "platform/native_platform.h"
-#include "option.h"
+#include "base/platform.h"
+#include "yuan/redis/sync_client.h"
 
 static int safe_stoi(const std::string &s, int default_val = 0)
 {
@@ -76,23 +74,31 @@ static int run_one_command(yredis::ReplState &state, const std::vector<std::stri
         return 0;
     }
 
-    state.client = std::make_shared<yuan::redis::RedisClient>(state.opt);
-    if (!state.client->ensure_connected()) {
-        std::cerr << yredis::ansi_red() << "Failed to connect to "
-                  << state.opt.host_ << ":" << state.opt.port_ << yredis::ansi_reset() << "\n";
+    try {
+        state.client = std::make_shared<yuan::redis::SyncRedisClient>(state.options);
+        if (!state.client->connected()) {
+            std::cerr << yredis::ansi_red() << "Failed to connect to "
+                      << state.options.host << ":" << state.options.port << yredis::ansi_reset() << "\n";
+            state.client->close();
+            state.client.reset();
+            return 1;
+        }
+
+        std::vector<std::string> args(command.begin() + 1, command.end());
+        auto result = state.client->execute(command[0], std::move(args));
+        if (!result) {
+            std::cerr << result.error().message << "\n";
+            state.client->close();
+            return 2;
+        }
+        std::cout << yredis::format_value(result.value(), state.format_style);
         state.client->close();
-        state.client.reset();
-        return 1;
+        return result.value().is_error() ? 2 : 0;
+    } catch (const std::exception &error) {
+        std::cerr << "Redis command failed: " << error.what() << "\n";
+        if (state.client) state.client->close();
+        return 2;
     }
-
-    std::vector<std::string> args(command.begin() + 1, command.end());
-    auto result = state.client->command(command[0], args);
-    std::cout << yredis::format_value(result, state.format_style);
-
-    const auto err = result ? result->as<yuan::redis::ErrorValue>() : nullptr;
-    state.client->close();
-    state.client.reset();
-    return err ? 2 : 0;
 }
 
 int main(int argc, char *argv[])
@@ -107,7 +113,7 @@ int main(int argc, char *argv[])
 
     const char *env_auth = std::getenv("YREDIS_AUTH");
     if (env_auth && env_auth[0] != '\0') {
-        state.opt.password_ = env_auth;
+    state.options.password = env_auth;
     }
 
     for (int i = 1; i < argc; ++i)
@@ -136,34 +142,34 @@ int main(int argc, char *argv[])
         }
         else if (arg == "-h" && i + 1 < argc)
         {
-            state.opt.host_ = argv[++i];
+            state.options.host = argv[++i];
         }
         else if (arg == "-p" && i + 1 < argc)
         {
-            state.opt.port_ = safe_stoi(argv[++i], state.opt.port_);
+            state.options.port = static_cast<std::uint16_t>(safe_stoi(argv[++i], state.options.port));
         }
         else if (arg == "-d" && i + 1 < argc)
         {
-            state.opt.db_ = safe_stoi(argv[++i], state.opt.db_);
+            state.options.database = safe_stoi(argv[++i], state.options.database);
         }
         else if (arg == "-a" && i + 1 < argc)
         {
-            state.opt.password_ = argv[++i];
+            state.options.password = argv[++i];
             if (argv[i]) {
                 std::memset(argv[i], 'x', std::strlen(argv[i]));
             }
         }
         else if (arg == "-u" && i + 1 < argc)
         {
-            state.opt.username_ = argv[++i];
+            state.options.username = argv[++i];
         }
         else if (arg == "-t" && i + 1 < argc)
         {
-            state.opt.command_timeout_ms_ = safe_stoi(argv[++i], state.opt.command_timeout_ms_);
+            state.options.command_timeout_ms = static_cast<std::uint32_t>(safe_stoi(argv[++i], state.options.command_timeout_ms));
         }
         else if (arg == "-n" && i + 1 < argc)
         {
-            state.opt.name_ = argv[++i];
+            state.options.name = argv[++i];
         }
         else
         {
@@ -182,7 +188,6 @@ int main(int argc, char *argv[])
 
     if (!stdin_is_tty())
     {
-        state.quiet = true;
         yredis::repl_loop(state);
         return 0;
     }
@@ -191,12 +196,12 @@ int main(int argc, char *argv[])
 
     if (auto_connect)
     {
-        state.client = std::make_shared<yuan::redis::RedisClient>(state.opt);
-        bool ok = state.client->ensure_connected();
+        state.client = std::make_shared<yuan::redis::SyncRedisClient>(state.options);
+        bool ok = state.client->connected();
         if (!ok)
         {
             std::cerr << yredis::ansi_red() << "Failed to connect to "
-                      << state.opt.host_ << ":" << state.opt.port_ << yredis::ansi_reset() << "\n";
+                      << state.options.host << ":" << state.options.port << yredis::ansi_reset() << "\n";
             state.client->close();
             state.client.reset();
         }
@@ -204,19 +209,19 @@ int main(int argc, char *argv[])
         {
             state.connected = true;
             std::cout << yredis::ansi_green() << "Connected to "
-                      << state.opt.host_ << ":" << state.opt.port_ << " db=" << state.opt.db_
+                       << state.options.host << ":" << state.options.port << " db=" << state.options.database
                       << yredis::ansi_reset() << "\n";
 
-            if (state.opt.db_ > 0)
+            if (state.options.database > 0)
             {
-                auto result = state.client->select(state.opt.db_);
-                if (result && !result->as<yuan::redis::ErrorValue>())
+                auto result = state.client->execute("SELECT", {std::to_string(state.options.database)});
+                if (result && !result.value().is_error())
                 {
-                    std::cout << yredis::ansi_green() << "Database " << state.opt.db_ << " selected." << yredis::ansi_reset() << "\n";
+                    std::cout << yredis::ansi_green() << "Database " << state.options.database << " selected." << yredis::ansi_reset() << "\n";
                 }
                 else
                 {
-                    std::cout << yredis::ansi_red() << "Failed to select db " << state.opt.db_ << yredis::ansi_reset() << "\n";
+                    std::cout << yredis::ansi_red() << "Failed to select db " << state.options.database << yredis::ansi_reset() << "\n";
                 }
             }
         }

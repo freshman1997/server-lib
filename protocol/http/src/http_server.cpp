@@ -1,8 +1,8 @@
-#include "base/owner_ptr.h"
 #include "base/time.h"
-#include "base/utils/base64.h"
+#include "base/encoding/base64.h"
 #include "content/types.h"
 #include "context.h"
+#include "coroutine/completion_event.h"
 #include "coroutine/io_result.h"
 #include "net/runtime/network_runtime.h"
 #include "net/security/openssl.h"
@@ -1994,7 +1994,7 @@ namespace yuan::net::http
         (void)session;
     }
 
-    void HttpServer::store_session(uint64_t session_id, std::unique_ptr<HttpSession> session)
+    void HttpServer::store_session(uint64_t session_id, std::shared_ptr<HttpSession> session)
     {
         std::lock_guard<std::mutex> lock(sessions_mutex_);
         sessions_[session_id] = std::move(session);
@@ -2452,13 +2452,13 @@ namespace yuan::net::http
         auto httpCtx = std::make_unique<HttpSessionContext>(conn);
         httpCtx->set_request_timing_enabled(config_.track_request_time || static_cast<bool>(access_log_hook_));
         const bool use_session_idle_timer = true;
-        auto session = std::make_unique<HttpSession>(
+        auto session = std::make_shared<HttpSession>(
             sessionId,
             std::move(httpCtx),
             ctx.runtime_view(),
             use_session_idle_timer);
-        auto *session_ptr = yuan::base::owner_ptr(session);
-        store_session(sessionId, std::move(session));
+        auto *session_ptr = session.get();
+        store_session(sessionId, session);
 
         bool protocol_checked = alpn_h2;
         bool http2_mode = false;
@@ -2636,17 +2636,15 @@ namespace yuan::net::http
                 if (!async_mappings_.empty()) {
                     (void)co_await dispatch_request_async(context);
                 } else if (thread_pool_) {
-                    auto dispatch_future = thread_pool_->submit([this, context] {
-                        (void)dispatch_request(context);
-                    });
-                    while (dispatch_future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
-                        co_await ctx.runtime_view().sleep_for(1);
-                        if (!ctx.is_connected()) {
-                            break;
-                        }
-                    }
-                    if (dispatch_future.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
-                        dispatch_future.get();
+                    coroutine::CompletionEvent done;
+                    done.reset(ctx.runtime_view());
+                    auto dispatch_future = thread_pool_->submit_notify(
+                        [done]() mutable noexcept { done.notify(); },
+                        [this, session, context] { (void)dispatch_request(context); });
+                    co_await done.wait();
+                    auto result = dispatch_future.get();
+                    if (result.error) {
+                        std::rethrow_exception(result.error);
                     }
                 } else {
                     (void)dispatch_request(context);
@@ -4004,10 +4002,14 @@ namespace yuan::net::http
         }
 
         if (!file_item->is_in_memory()) {
+            const auto src_path = std::filesystem::path(file_item->tmp_file);
+            const auto dst_path = std::filesystem::path(chunk.tmp_path);
+            std::error_code remove_ec;
+            std::filesystem::remove(dst_path, remove_ec);
             std::error_code copy_ec;
             std::filesystem::copy_file(
-                std::filesystem::path(file_item->tmp_file),
-                std::filesystem::path(chunk.tmp_path),
+                src_path,
+                dst_path,
                 std::filesystem::copy_options::overwrite_existing,
                 copy_ec);
             if (copy_ec) {

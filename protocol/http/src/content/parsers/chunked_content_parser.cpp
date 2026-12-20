@@ -178,7 +178,7 @@ namespace yuan::net::http
 
                 if (!file_stream_ && total_bytes_ > disk_spill_size_ && exceed_save_file_) {
                     const auto tmp_path = std::filesystem::temp_directory_path() /
-                        ("yuan_http_chunk_" + std::to_string(yuan::base::time::now()) + "_" +
+                        ("yuan_http_chunk_" + std::to_string(yuan::base::time::steady_now_ms()) + "_" +
                          std::to_string(reinterpret_cast<uintptr_t>(this)) + ".tmp");
                     tmp_file_path_ = tmp_path.string();
                     file_stream_ = std::make_unique<std::fstream>(

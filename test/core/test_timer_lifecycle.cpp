@@ -1,6 +1,6 @@
 #include "coroutine/runtime_view.h"
-#include "coroutine/sync_wait.h"
 #include "coroutine/task.h"
+#include "coroutine_test_helper.h"
 #include "net/runtime/network_runtime.h"
 #include "timer/timer_handle.h"
 
@@ -17,10 +17,10 @@ namespace
 int main()
 {
     yuan::net::NetworkRuntime runtime;
-    auto view = runtime.runtime_view().raw();
+    auto view = runtime.runtime_view();
 
     bool fired = false;
-    auto timer = runtime.schedule_handle(10, [&fired]() {
+    auto timer = runtime.schedule(10, [&fired]() {
         fired = true;
     });
 
@@ -29,7 +29,7 @@ int main()
         return 1;
     }
 
-    const auto result = yuan::coroutine::sync_wait(view, wait_for_timer(view));
+    const auto result = yuan::test::run_task(view, wait_for_timer(view));
     if (!result) {
         std::cerr << "timer coroutine failed\n";
         return 1;

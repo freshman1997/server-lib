@@ -18,13 +18,13 @@ namespace match
 
     bool MatchPool::init(const std::string& config_path)
     {
-        if (!MatchConfig::get_instance()->is_valid())
+        if (!MatchConfig::instance().is_valid())
         {
             return false;
         }
 
         // 初始化各玩法的匹配池
-        auto modes = MatchConfig::get_instance()->get_enabled_modes();
+        auto modes = MatchConfig::instance().get_enabled_modes();
         if (modes.empty())
         {
             return false;
@@ -32,7 +32,7 @@ namespace match
 
         for (auto mode : modes)
         {
-            const ModeConfig* cfg = MatchConfig::get_instance()->get_mode_config(mode);
+            const ModeConfig* cfg = MatchConfig::instance().get_mode_config(mode);
             if (!cfg || !cfg->enabled)
             {
                 continue;
@@ -108,7 +108,7 @@ namespace match
             auto it = pool.nodes.find(node_id);
             if (it != pool.nodes.end())
             {
-                const ModeConfig* cfg = MatchConfig::get_instance()->get_mode_config(pool.mode);
+                const ModeConfig* cfg = MatchConfig::instance().get_mode_config(pool.mode);
                 if (cfg && it->second->get_player_count() >= cfg->max_team_size)
                 {
                     return false;  // 队伍已满
@@ -235,7 +235,7 @@ namespace match
     {
         std::lock_guard<std::mutex> lock(mutex_);
 
-        const ModeConfig* cfg = MatchConfig::get_instance()->get_mode_config(mode);
+        const ModeConfig* cfg = MatchConfig::instance().get_mode_config(mode);
         if (!cfg || !cfg->enabled)
         {
             return false;
@@ -371,7 +371,7 @@ namespace match
         {
             GameMode mode = mode_pair.first;
             ModePool& pool = mode_pair.second;
-            const ModeConfig* config = MatchConfig::get_instance()->get_mode_config(mode);
+            const ModeConfig* config = MatchConfig::instance().get_mode_config(mode);
 
             if (!config || !config->enabled)
             {
@@ -530,7 +530,7 @@ namespace match
 
         for (const auto& mode_pair : mode_pools_)
         {
-            const ModeConfig* cfg = MatchConfig::get_instance()->get_mode_config(mode_pair.first);
+        const ModeConfig* cfg = MatchConfig::instance().get_mode_config(mode_pair.first);
             ss << "  \"" << (cfg ? cfg->mode_name : "unknown") << "\": {\n";
             ss << "    \"waiting\": " << mode_pair.second.total_waiting() << ",\n";
             ss << "    \"nodes\": " << mode_pair.second.nodes.size() << ",\n";

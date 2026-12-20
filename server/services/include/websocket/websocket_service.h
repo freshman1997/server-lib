@@ -1,8 +1,8 @@
 #ifndef __SERVER_WEBSOCKET_SERVICE_H__
 #define __SERVER_WEBSOCKET_SERVICE_H__
 
-#include "server/proxy/include/server_runtime_host.h"
-#include "service.h"
+#include "server/common/include/server_runtime_host.h"
+#include "app/service.h"
 #include "websocket.h"
 
 #include <memory>
@@ -11,17 +11,16 @@
 
 namespace yuan::server
 {
-    class WebSocketService : public yuan::app::Service, public yuan::app::RuntimeContextAwareService
+    class WebSocketService : public yuan::app::Service
     {
     public:
         explicit WebSocketService(int port);
         ~WebSocketService() override;
 
         bool init() override;
-        void start() override;
+        bool start() override;
         bool stop() override;
-        void set_runtime_context(const yuan::app::RuntimeContext &context) override;
-        yuan::timer::TimerManager *resource_usage_timer_manager() override;
+        void on_attach(const yuan::app::RuntimeContext &context) override;
 
         yuan::net::websocket::WebSocketServer &server();
         const yuan::net::websocket::WebSocketServer &server() const;
@@ -37,7 +36,7 @@ namespace yuan::server
         std::unique_ptr<yuan::net::websocket::WebSocketServer> server_;
         yuan::net::websocket::WebSocketDataHandler *handler_ = nullptr;
         ServerRuntimeHost host_;
-        yuan::net::NetworkRuntime *shared_runtime_ = nullptr;
+        yuan::NonOwningPtr<yuan::net::NetworkRuntime> shared_runtime_ = nullptr;
     };
 
 } // namespace yuan::server

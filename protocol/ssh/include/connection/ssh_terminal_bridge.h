@@ -1,7 +1,7 @@
 #ifndef __NET_SSH_CONNECTION_SSH_TERMINAL_BRIDGE_H__
 #define __NET_SSH_CONNECTION_SSH_TERMINAL_BRIDGE_H__
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "connection/ssh_channel.h"
 #include "connection/ssh_pty_process.h"
 #include "connection/ssh_connection_manager.h"

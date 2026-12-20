@@ -6,7 +6,6 @@
 #include "net/async/async_listener_host.h"
 #include "server/context.h"
 #include "server/server_file_stream.h"
-#include "base/owner_ptr.h"
 
 #include <cassert>
 #include <filesystem>
@@ -60,7 +59,7 @@ namespace yuan::net::ftp
         context_.conn_ = conn;
         context_.app_ = app;
         if (!async_mode_) {
-            context_.conn_->set_connection_handler(make_non_owning_handler(this));
+            context_.conn_->set_connection_handler(std::shared_ptr<ConnectionHandler>(this, [](ConnectionHandler *) {}));
         }
         context_.instance_ = this;
         if (work_mode_ == WorkMode::server) {
@@ -74,10 +73,10 @@ namespace yuan::net::ftp
     FtpSession::FtpSession(const std::shared_ptr<Connection> &conn, FtpApp *app, WorkMode mode, bool keepUtilSent, bool async_mode)
         : work_mode_(mode), keep_util_sent_(keepUtilSent), close_(false), async_mode_(async_mode), conn_owner_(conn)
     {
-        context_.conn_ = yuan::base::owner_ptr(conn_owner_);
+        context_.conn_ = (conn_owner_).get();
         context_.app_ = app;
         if (!async_mode_) {
-            context_.conn_->set_connection_handler(make_non_owning_handler(this));
+            context_.conn_->set_connection_handler(std::shared_ptr<ConnectionHandler>(this, [](ConnectionHandler *) {}));
         }
         context_.instance_ = this;
         if (work_mode_ == WorkMode::server) {
@@ -364,7 +363,7 @@ namespace yuan::net::ftp
                 return true;
             }
 data_listener_ = std::make_unique<net::AsyncListenerHost>();
-        auto *runtime = context_.app_->get_runtime();
+        auto runtime = context_.app_->get_runtime();
         const auto &host = addr.get_ip();
         bool bound = host.empty() ? data_listener_->bind(addr.get_port(), *runtime)
                                   : data_listener_->bind(host, addr.get_port(), *runtime);

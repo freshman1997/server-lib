@@ -1,6 +1,6 @@
 #ifndef __NET_WEBSOCKET_COMMON_WEBSOCKET_PROTOCOL_H__
 #define __NET_WEBSOCKET_COMMON_WEBSOCKET_PROTOCOL_H__
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include <cstdint>
 #include <limits>
 

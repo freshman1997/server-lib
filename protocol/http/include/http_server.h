@@ -28,7 +28,7 @@
 #include "net/socket/listen_options.h"
 #include "request_dispatcher.h"
 #include "response_code.h"
-#include "thread/thread_pool.h"
+#include "base/thread/thread_pool.h"
 
 #include <functional>
 
@@ -153,7 +153,7 @@ namespace yuan::net::http
         void serve();
         void stop();
 
-        NetworkRuntime *runtime() const noexcept
+        NonOwningPtr<NetworkRuntime> runtime() const noexcept
         {
             return listener_.runtime();
         }
@@ -241,7 +241,7 @@ namespace yuan::net::http
         bool dispatch_request(HttpSessionContext *context);
         coroutine::Task<bool> dispatch_request_async(HttpSessionContext *context);
         void finalize_request(uint64_t session_id, HttpSession *session, HttpSessionContext *context);
-        void store_session(uint64_t session_id, std::unique_ptr<HttpSession> session);
+        void store_session(uint64_t session_id, std::shared_ptr<HttpSession> session);
         bool has_session(uint64_t session_id) const;
         void erase_session(uint64_t session_id);
         void abort_sessions();
@@ -329,7 +329,7 @@ namespace yuan::net::http
         net::AsyncListenerHost listener_;
         std::unique_ptr<NetworkRuntime> owned_runtime_;
         std::shared_ptr<SSLModule> ssl_module_;
-        std::unordered_map<uint64_t, std::unique_ptr<HttpSession> > sessions_;
+        std::unordered_map<uint64_t, std::shared_ptr<HttpSession> > sessions_;
         mutable std::mutex sessions_mutex_;
         HttpRequestDispatcher dispatcher_;
         std::unordered_map<std::string, async_request_function> async_mappings_;

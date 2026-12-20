@@ -1,9 +1,9 @@
 #ifndef __SERVER_PROXY_FORWARD_PROXY_SERVICE_H__
 #define __SERVER_PROXY_FORWARD_PROXY_SERVICE_H__
 
-#include "server_runtime_host.h"
-#include "core/app/include/service.h"
-#include "core/core/include/net/auth_rate_limiter.h"
+#include "server/common/include/server_runtime_host.h"
+#include "app/service.h"
+#include "net/auth_rate_limiter.h"
 #include "protocol/socks5/include/socks5_config.h"
 
 #include <atomic>
@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "base/non_owning_ptr.h"
 namespace yuan::net
 {
     class NetworkRuntime;
@@ -58,16 +59,16 @@ namespace yuan::server
         std::atomic_uint64_t closes_by_acl{ 0 };
     };
 
-    class ProxyService : public yuan::app::Service, public yuan::app::RuntimeContextAwareService
+    class ProxyService : public yuan::app::Service
     {
     public:
         explicit ProxyService(ProxyServiceConfig config = {});
         ~ProxyService() override;
 
         bool init() override;
-        void start() override;
+        bool start() override;
         bool stop() override;
-        void set_runtime_context(const yuan::app::RuntimeContext &context) override;
+        void on_attach(const yuan::app::RuntimeContext &context) override;
 
         const ProxyServiceConfig &config() const noexcept
         {
@@ -91,7 +92,7 @@ namespace yuan::server
         ProxyServiceMetrics metrics_;
         yuan::net::AuthRateLimiter auth_rate_limiter_;
         ServerRuntimeHost host_;
-        yuan::net::NetworkRuntime *shared_runtime_ = nullptr;
+        yuan::NonOwningPtr<yuan::net::NetworkRuntime> shared_runtime_ = nullptr;
         class ProxyServiceData;
         std::unique_ptr<ProxyServiceData> data_;
     };

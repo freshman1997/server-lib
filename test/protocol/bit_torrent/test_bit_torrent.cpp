@@ -1196,11 +1196,11 @@ void test_utp_connection_state()
         yuan::net::SelectPoller poller_a;
         yuan::timer::WheelTimerManager timer_a;
         yuan::net::EventLoop loop_a(&poller_a, &timer_a);
-        yuan::net::NetworkRuntime runtime_a(&loop_a, &timer_a);
+        yuan::net::NetworkRuntime runtime_a;
         yuan::net::SelectPoller poller_b;
         yuan::timer::WheelTimerManager timer_b;
         yuan::net::EventLoop loop_b(&poller_b, &timer_b);
-        yuan::net::NetworkRuntime runtime_b(&loop_b, &timer_b);
+        yuan::net::NetworkRuntime runtime_b;
 
         NatConfig cfg_a;
         cfg_a.listen_port = 42081;
@@ -2194,7 +2194,7 @@ void test_tracker_session_lifecycle_events()
         yuan::net::SelectPoller poller;
         yuan::timer::WheelTimerManager timer_manager;
         yuan::net::EventLoop loop(&poller, &timer_manager);
-        yuan::net::NetworkRuntime runtime(&loop, &timer_manager);
+        yuan::net::NetworkRuntime runtime;
         std::thread loop_thread([&]() {
             loop.loop();
         });
@@ -2400,7 +2400,7 @@ void test_client_preload_complete_state()
         yuan::net::SelectPoller poller;
         yuan::timer::WheelTimerManager timer_manager;
         yuan::net::EventLoop loop(&poller, &timer_manager);
-        yuan::net::NetworkRuntime runtime(&loop, &timer_manager);
+        yuan::net::NetworkRuntime runtime;
 
         NatConfig cfg;
         cfg.enable_inbound_listen = false;
@@ -2451,7 +2451,7 @@ void test_client_preload_complete_state()
         yuan::net::SelectPoller poller;
         yuan::timer::WheelTimerManager timer_manager;
         yuan::net::EventLoop loop(&poller, &timer_manager);
-        yuan::net::NetworkRuntime runtime(&loop, &timer_manager);
+        yuan::net::NetworkRuntime runtime;
 
         NatConfig cfg;
         cfg.enable_inbound_listen = false;
@@ -2513,7 +2513,7 @@ void test_client_completion_callbacks()
         yuan::net::SelectPoller poller;
         yuan::timer::WheelTimerManager timer_manager;
         yuan::net::EventLoop loop(&poller, &timer_manager);
-        yuan::net::NetworkRuntime runtime(&loop, &timer_manager);
+        yuan::net::NetworkRuntime runtime;
 
         NatConfig cfg;
         cfg.enable_inbound_listen = false;
@@ -2694,11 +2694,11 @@ void test_local_seed_download_e2e()
         yuan::net::SelectPoller seeder_poller;
         yuan::timer::WheelTimerManager seeder_timer;
         yuan::net::EventLoop seeder_loop(&seeder_poller, &seeder_timer);
-        yuan::net::NetworkRuntime seeder_runtime(&seeder_loop, &seeder_timer);
+        yuan::net::NetworkRuntime seeder_runtime;
         yuan::net::SelectPoller downloader_poller;
         yuan::timer::WheelTimerManager downloader_timer;
         yuan::net::EventLoop downloader_loop(&downloader_poller, &downloader_timer);
-        yuan::net::NetworkRuntime downloader_runtime(&downloader_loop, &downloader_timer);
+        yuan::net::NetworkRuntime downloader_runtime;
 
         NatConfig seeder_cfg;
         seeder_cfg.listen_port = 41081;
@@ -2730,7 +2730,7 @@ void test_local_seed_download_e2e()
             const auto listen_deadline = std::chrono::steady_clock::now() + 2s;
             while (std::chrono::steady_clock::now() < listen_deadline)
             {
-                auto *nat_manager = seeder.get_nat_manager();
+                auto nat_manager = seeder.get_nat_manager();
                 if (nat_manager && nat_manager->is_listening())
                 {
                     seeder_port = static_cast<int>(nat_manager->get_external_port());

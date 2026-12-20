@@ -4,8 +4,8 @@
 #include "bit_torrent_client.h"
 #include "nat/upnp_manager.h"
 #include "nat/dht_node.h"
-#include "server/proxy/include/server_runtime_host.h"
-#include "service.h"
+#include "server/common/include/server_runtime_host.h"
+#include "app/service.h"
 #include "net/runtime/network_runtime.h"
 
 #include <memory>
@@ -19,7 +19,7 @@
 namespace yuan::server
 {
 
-    class BitTorrentService : public yuan::app::Service, public yuan::app::RuntimeContextAwareService
+    class BitTorrentService : public yuan::app::Service
     {
     public:
         struct ManagedTask
@@ -41,9 +41,9 @@ namespace yuan::server
         ~BitTorrentService() override;
 
         bool init() override;
-        void start() override;
+        bool start() override;
         bool stop() override;
-        void set_runtime_context(const yuan::app::RuntimeContext &context) override;
+        void on_attach(const yuan::app::RuntimeContext &context) override;
 
         std::shared_ptr<yuan::net::bit_torrent::BitTorrentClient> get_client_by_task_id(int64_t task_id);
         std::shared_ptr<const yuan::net::bit_torrent::BitTorrentClient> get_client_by_task_id(int64_t task_id) const;
@@ -74,7 +74,7 @@ namespace yuan::server
         void set_default_nat_config(const yuan::net::bit_torrent::NatConfig &cfg) { default_nat_config_ = cfg; }
         const yuan::net::bit_torrent::NatConfig &default_nat_config() const { return default_nat_config_; }
         std::unordered_map<int64_t, std::shared_ptr<yuan::net::bit_torrent::BitTorrentClient>> active_clients() const;
-        yuan::net::bit_torrent::UpnpManager *nat_manager() { return nat_manager_.get(); }
+        NonOwningPtr<yuan::net::bit_torrent::UpnpManager> nat_manager() { return nat_manager_.get(); }
         bool shared_dht_running() const;
         size_t shared_dht_routing_table_size() const;
 
@@ -97,7 +97,7 @@ namespace yuan::server
         std::string torrent_file_path_;
         std::string save_path_;
         ServerRuntimeHost host_;
-        yuan::net::NetworkRuntime *shared_runtime_ = nullptr;
+        yuan::NonOwningPtr<yuan::net::NetworkRuntime> shared_runtime_ = nullptr;
 
         std::unique_ptr<yuan::net::NetworkRuntime> bt_runtime_;
         std::thread bt_runtime_thread_;

@@ -2,14 +2,10 @@
 #define __YUAN_SERVER_NAS_REDIS_METADATA_STORE_H__
 
 #include "nas/nas_metadata_store.h"
+#include "yuan/redis/sync_client.h"
 
 #include <memory>
 #include <string>
-
-namespace yuan::redis
-{
-    class RedisClient;
-}
 
 namespace yuan::server::nas
 {
@@ -17,7 +13,7 @@ namespace yuan::server::nas
     {
     public:
         explicit NasRedisMetadataStore(NasRedisConfig config);
-        NasRedisMetadataStore(NasRedisConfig config, std::shared_ptr<yuan::redis::RedisClient> client);
+        NasRedisMetadataStore(NasRedisConfig config, std::shared_ptr<yuan::redis::SyncRedisClient> client);
 
         bool init();
         bool available() const override;
@@ -79,7 +75,7 @@ namespace yuan::server::nas
         static NasPermission permission_from_string(std::string_view text);
 
         NasRedisConfig config_;
-        std::shared_ptr<yuan::redis::RedisClient> client_;
+        std::shared_ptr<yuan::redis::SyncRedisClient> client_;
     };
 }
 

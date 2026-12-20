@@ -1,5 +1,5 @@
 #include "sftp/ssh_file_system.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 
 #include <algorithm>
 #include <array>
@@ -300,10 +300,30 @@ namespace yuan::net::ssh
 
         const bool is_dir = std::filesystem::is_directory(status);
         const bool is_symlink = std::filesystem::is_symlink(status);
-        if (!is_dir && follow_symlinks) {
-            attrs.size = file_size_from_path(path);
-        } else if (!is_dir && !is_symlink) {
-            attrs.size = file_size_from_path(path);
+        if (!is_dir && (follow_symlinks || !is_symlink)) {
+            bool resolved_open_size = false;
+            for (const auto &[_, open_state] : file_handles_) {
+                if (open_state.file && open_state.path == path) {
+                    std::fflush(open_state.file);
+#ifdef _WIN32
+                    const __int64 open_size = _filelengthi64(_fileno(open_state.file));
+                    if (open_size >= 0) {
+                        attrs.size = static_cast<uint64_t>(open_size);
+                        resolved_open_size = true;
+                    }
+#else
+                    struct stat st {};
+                    if (::fstat(fileno(open_state.file), &st) == 0 && st.st_size >= 0) {
+                        attrs.size = static_cast<uint64_t>(st.st_size);
+                        resolved_open_size = true;
+                    }
+#endif
+                    break;
+                }
+            }
+            if (!resolved_open_size) {
+                attrs.size = file_size_from_path(path);
+            }
         }
 
         attrs.permissions = perms_to_sftp(status.permissions(), is_dir, is_symlink);

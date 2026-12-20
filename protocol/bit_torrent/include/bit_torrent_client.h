@@ -70,7 +70,7 @@ namespace yuan::net::bit_torrent
             return nat_config_;
         }
 
-        NatManager *get_nat_manager();
+        NonOwningPtr<NatManager> get_nat_manager();
 
         void set_runtime(NetworkRuntime &runtime)
         {

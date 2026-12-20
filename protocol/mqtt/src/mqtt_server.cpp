@@ -1,7 +1,6 @@
 #include "mqtt_server.h"
 #include "mqtt_codec.h"
 #include "mqtt_packet.h"
-#include "net/channel/channel.h"
 #include "net/connection/tcp_connection.h"
 #include "logger.h"
 #include <algorithm>
@@ -79,6 +78,17 @@ namespace yuan::net::mqtt
                 }
                 runtime->stop();
             });
+            return;
+        }
+
+        listener_.close();
+        auto sessions = session_mgr_.all_sessions();
+        for (auto *session : sessions) {
+            if (session) {
+                if (auto conn = session->connection()) {
+                    conn->close();
+                }
+            }
         }
     }
 
@@ -100,7 +110,7 @@ namespace yuan::net::mqtt
         auto session_owner = session_mgr_.create_session_owner(tcp_conn);
         auto &session = *session_owner;
         session.set_state(MqttSessionState::connecting);
-        LOG_DEBUG("[mqtt] session {} start fd={}", session.session_id(), tcp_conn->stream_channel() ? tcp_conn->stream_channel()->get_fd() : -1);
+        LOG_DEBUG("[mqtt] session {} start fd={}", session.session_id(), tcp_conn->native_fd());
 
         bool cleaned_up = false;
         bool ever_connected = false;
@@ -208,7 +218,7 @@ namespace yuan::net::mqtt
                 recv_buf.consume(pkt_len);
 
                 if (response.readable_bytes() > 0) {
-                    int write_fd = tcp_conn->stream_channel() ? tcp_conn->stream_channel()->get_fd() : -1;
+                    int write_fd = tcp_conn->native_fd();
                     LOG_DEBUG("[mqtt] session {} write_async fd={} bytes={}", session.session_id(), write_fd, response.readable_bytes());
                     auto wr = co_await ctx.write_async(std::move(response));
                     LOG_DEBUG("[mqtt] session {} write status={} fd={}", session.session_id(), static_cast<int>(wr.status), write_fd);

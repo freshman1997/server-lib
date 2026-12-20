@@ -180,43 +180,36 @@ namespace yuan::release_ssh
             return 0;
         }
 
-        auto *runtime = session->server()->runtime();
-        if (!runtime || !runtime->event_loop()) {
+        auto runtime = session->server()->runtime();
+        if (!runtime) {
             return 0;
         }
 
-        auto socket = std::make_unique<yuan::net::Socket>(bind_addr, bind_port);
-        if (!socket->valid()) {
+        yuan::net::Socket socket(bind_addr, bind_port);
+        if (!socket.valid()) {
             return 0;
         }
 #ifdef _WIN32
-        socket->set_reuse(true, true);
+        socket.set_reuse(true, true);
 #else
-        socket->set_reuse(true);
+        socket.set_reuse(true);
 #endif
-        socket->set_none_block(true);
-        if (!socket->bind()) {
+        socket.set_non_blocking(true);
+        if (!socket.bind()) {
             return 0;
         }
 
-        const uint16_t allocated_port = static_cast<uint16_t>(socket->get_local_address().get_port());
-        auto acceptor = std::shared_ptr<yuan::net::StreamAcceptor>(
-            yuan::net::create_stream_acceptor(socket.release()),
-            [](yuan::net::StreamAcceptor *ptr) {
-                if (ptr) {
-                    ptr->close();
-                    delete ptr;
-                }
-            });
+        const uint16_t allocated_port = static_cast<uint16_t>(socket.local_address().get_port());
+        auto acceptor = yuan::net::create_stream_acceptor(std::move(socket));
         if (!acceptor || !acceptor->listen()) {
             return 0;
         }
 
-        acceptor->set_event_handler(runtime->event_loop());
-        acceptor->update_channel();
+        runtime->register_acceptor(*acceptor, {});
 
         std::lock_guard<std::mutex> lock(remote_listener_mutex_);
-        pending_remote_listeners_[forward_key(bind_addr, allocated_port)] = acceptor;
+        std::shared_ptr<yuan::net::StreamAcceptor> shared_acceptor = std::move(acceptor);
+        pending_remote_listeners_[forward_key(bind_addr, allocated_port)] = std::move(shared_acceptor);
         return allocated_port;
     }
 

@@ -42,7 +42,7 @@ namespace yuan::net::ftp
             LOG_WARN("file stream last_sessions_ collision for ip={}, overwriting", ip);
         }
         last_sessions_[ip] = stream_session;
-        conn.set_connection_handler(make_aliasing_handler(stream_session, &*stream_session));
+        conn.set_connection_handler(stream_session);
         file_stream_sessions_[addr_key] = stream_session;
         stream_session->on_connected(conn);
 

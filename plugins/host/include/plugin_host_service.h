@@ -1,7 +1,7 @@
 #ifndef __YUAN_APP_PLUGIN_HOST_SERVICE_H__
 #define __YUAN_APP_PLUGIN_HOST_SERVICE_H__
 
-#include "service.h"
+#include "app/service.h"
 #include "plugin/plugin_context.h"
 #include "plugin/plugin_events.h"
 #include "plugin/host_resource_guard.h"
@@ -30,14 +30,21 @@ namespace yuan::plugin
 namespace yuan::app
 {
 
+    class PluginEventBusAdapter;
+    class PluginHostLogger;
+    class PluginServiceCatalog;
     class PluginServiceRegistryAdapter;
     class PluginPermissionGuard;
+    class PluginResourceGuard;
     class PluginHttpInterceptor;
     class PluginHostScheduler;
+    class PluginHostNetworkRuntime;
 
-    class PluginHostService : public Service, public RuntimeContextAwareService
+    class PluginHostService : public Service
     {
     public:
+        using StorageFactory = std::function<std::unique_ptr<plugin::HostStorage>(const std::string &plugin_name)>;
+
         PluginHostService() = default;
         explicit PluginHostService(const std::string &plugin_path);
         PluginHostService(const std::string &plugin_path, const std::vector<std::string> &plugins);
@@ -77,11 +84,15 @@ namespace yuan::app
             std::function<uint64_t(std::shared_ptr<plugin::HttpRouteCallback>, std::string, std::string, std::string)> route_installer,
             std::function<bool(uint64_t)> uninstaller);
 
-        void set_runtime_context(const RuntimeContext &context) override;
+        void set_storage_factory(StorageFactory factory);
+        void enable_redis_storage();
+
+        void on_attach(const RuntimeContext &context) override;
+        void set_runtime_context(const RuntimeContext &context);
         const RuntimeContext &runtime_context() const;
 
         bool init() override;
-        void start() override;
+        bool start() override;
         bool stop() override;
 
         plugin::PluginLifecycleManager &lifecycle_manager();
@@ -95,21 +106,7 @@ namespace yuan::app
         bool script_entry_path(const std::string &plugin_name, std::string &path) const;
         bool update_script_timestamp(const std::string &plugin_name);
 
-        plugin::HostEventBus *event_bus_ptr() const;
-        plugin::HostLogger *logger_ptr() const;
-        plugin::HostServiceCatalog *service_catalog_ptr() const;
-        plugin::HostScheduler *scheduler_ptr() const;
-        plugin::HostServiceRegistry *service_registry_ptr() const;
-        plugin::HostPermissionGuard *permission_guard_ptr() const;
-        plugin::HostResourceGuard *resource_guard_ptr() const;
-        plugin::HostHttpInterceptor *http_interceptor_ptr() const;
-        plugin::HostNetworkRuntime *network_runtime_ptr() const;
         plugin::PluginManager &plugin_manager() const;
-
-        PluginServiceRegistryAdapter *service_registry_adapter() const;
-        PluginPermissionGuard *permission_guard_adapter() const;
-        PluginHttpInterceptor *http_interceptor_adapter() const;
-        PluginHostScheduler *host_scheduler_adapter() const;
 
         void setup_lifecycle_callbacks();
         void cleanup_plugin_resources(const std::string &plugin_name);
@@ -119,15 +116,16 @@ namespace yuan::app
         std::vector<std::string> loaded_plugins_;
         bool started_ = false;
         RuntimeContext runtime_context_{};
-        std::unique_ptr<plugin::HostEventBus> event_bus_;
-        std::unique_ptr<plugin::HostLogger> logger_;
-        std::unique_ptr<plugin::HostServiceCatalog> service_catalog_;
-        std::unique_ptr<plugin::HostScheduler> scheduler_;
-        std::unique_ptr<plugin::HostServiceRegistry> service_registry_;
-        std::unique_ptr<plugin::HostPermissionGuard> permission_guard_;
-        std::unique_ptr<plugin::HostResourceGuard> resource_guard_;
-        std::unique_ptr<plugin::HostHttpInterceptor> http_interceptor_;
-        std::unique_ptr<plugin::HostNetworkRuntime> network_runtime_;
+        StorageFactory storage_factory_;
+        std::unique_ptr<PluginEventBusAdapter> event_bus_;
+        std::unique_ptr<PluginHostLogger> logger_;
+        std::unique_ptr<PluginServiceCatalog> service_catalog_;
+        std::unique_ptr<PluginHostScheduler> scheduler_;
+        std::unique_ptr<PluginServiceRegistryAdapter> service_registry_;
+        std::unique_ptr<PluginPermissionGuard> permission_guard_;
+        std::unique_ptr<PluginResourceGuard> resource_guard_;
+        std::unique_ptr<PluginHttpInterceptor> http_interceptor_;
+        std::unique_ptr<PluginHostNetworkRuntime> network_runtime_;
         std::unordered_map<std::string, std::unique_ptr<plugin::HostStorage> > plugin_storages_;
         std::unordered_map<std::string, std::filesystem::file_time_type> script_write_times_;
         std::function<void *()> pending_http_server_accessor_;

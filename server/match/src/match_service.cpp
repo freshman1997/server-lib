@@ -19,16 +19,17 @@ bool MatchService::init()
     return server_ && server_->init(config_path_);
 }
 
-void MatchService::start()
+bool MatchService::start()
 {
     if (started_.exchange(true) || !server_) {
-        return;
+        return false;
     }
 
     worker_ = std::thread([this]() {
         server_->run();
         started_.store(false);
     });
+    return true;
 }
 
 bool MatchService::stop()

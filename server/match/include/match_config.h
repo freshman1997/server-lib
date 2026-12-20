@@ -6,7 +6,6 @@
 #include <vector>
 #include <unordered_map>
 #include "player.h"
-#include "singleton/singleton.h"
 
 namespace match
 {
@@ -49,9 +48,10 @@ namespace match
     };
 
     // 匹配服务器配置
-    class MatchConfig : public yuan::singleton::Singleton<MatchConfig>
+    class MatchConfig
     {
     public:
+        static MatchConfig &instance();
         MatchConfig();
         ~MatchConfig() = default;
 

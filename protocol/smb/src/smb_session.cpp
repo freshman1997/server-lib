@@ -1,15 +1,15 @@
 #include "smb_session.h"
-#include "base/owner_ptr.h"
 
 namespace yuan::net::smb
 {
     SmbSession::SmbSession(uint64_t session_id, Connection * conn)
-        : session_id_(session_id), conn_(conn)
+        : session_id_(session_id)
     {
+        (void)conn;
     }
 
     SmbSession::SmbSession(uint64_t session_id, const std::shared_ptr<Connection> &conn)
-        : session_id_(session_id), conn_owner_(conn), conn_(yuan::base::owner_ptr(conn))
+        : session_id_(session_id), conn_owner_(conn)
     {
     }
 
@@ -34,8 +34,7 @@ namespace yuan::net::smb
     uint32_t SmbSession::add_tree_connection(TreeConnection tree)
     {
         std::lock_guard<std::mutex> lock(trees_mutex_);
-        static uint32_t next_tree_id = 1;
-        tree.tree_id = next_tree_id++;
+        tree.tree_id = next_tree_id_.fetch_add(1, std::memory_order_relaxed);
         uint32_t tid = tree.tree_id;
         trees_[tid] = std::move(tree);
         return tid;
@@ -99,7 +98,7 @@ namespace yuan::net::smb
         std::lock_guard<std::mutex> lock(mutex_);
         uint64_t sid = next_session_id_.fetch_add(1);
         auto session = std::make_unique<SmbSession>(sid, conn);
-        auto *ptr = yuan::base::owner_ptr(session);
+        auto *ptr = (session).get();
         sessions_[sid] = std::move(session);
         return ptr;
     }
@@ -109,7 +108,7 @@ namespace yuan::net::smb
         std::lock_guard<std::mutex> lock(mutex_);
         uint64_t sid = next_session_id_.fetch_add(1);
         auto session = std::make_unique<SmbSession>(sid, conn);
-        auto *ptr = yuan::base::owner_ptr(session);
+        auto *ptr = (session).get();
         sessions_[sid] = std::move(session);
         return ptr;
     }
@@ -119,7 +118,7 @@ namespace yuan::net::smb
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = sessions_.find(session_id);
         if (it != sessions_.end()) {
-            return yuan::base::owner_ptr(it->second);
+            return (it->second).get();
         }
         return nullptr;
     }

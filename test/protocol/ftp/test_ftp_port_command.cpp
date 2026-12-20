@@ -23,7 +23,7 @@ namespace
         {
             return true;
         }
-        NetworkRuntime *get_runtime() override
+        NonOwningPtr<NetworkRuntime> get_runtime() override
         {
             return &runtime_;
         }
@@ -88,13 +88,8 @@ namespace
         void set_connection_handler(std::shared_ptr<ConnectionHandler> handler) override
         {
             handler_owner_ = std::move(handler);
-            handler_ = handler_owner_.get();
         }
-        ConnectionHandler *get_connection_handler() const override
-        {
-            return handler_;
-        }
-        std::shared_ptr<ConnectionHandler> get_connection_handler_owner() const override
+        std::shared_ptr<ConnectionHandler> connection_handler() const override
         {
             return handler_owner_;
         }
@@ -102,24 +97,12 @@ namespace
         {
             (void)sslHandler;
         }
-        void on_read_event() override
-        {
-        }
-        void on_write_event() override
-        {
-        }
-        void set_event_handler(EventHandler *eventHandler) override
-        {
-            event_handler_ = eventHandler;
-        }
 
     private:
         ConnectionState state_;
         InetAddress remote_;
         InetAddress local_;
         std::shared_ptr<ConnectionHandler> handler_owner_;
-        ConnectionHandler *handler_ = nullptr;
-        EventHandler *event_handler_ = nullptr;
     };
 
     void require(bool cond, const std::string &message)

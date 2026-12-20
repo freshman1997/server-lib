@@ -14,7 +14,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "base/utils/compressed_trie.h"
+#include "base/container/compressed_trie.h"
 #include "common.h"
 #include "middleware.h"
 #include "net/connection/connection.h"
@@ -226,7 +226,7 @@ namespace yuan::net::http
         std::atomic<size_t> rr_index_{ 0 };
     };
 
-    class HttpProxy : public HttpProxyHandler, public ConnectionHandler, public std::enable_shared_from_this<HttpProxy>
+    class HttpProxy : public HttpProxyHandler, public ConnectionHandler
     {
     public:
         struct Stats
@@ -261,6 +261,11 @@ namespace yuan::net::http
         void set_server(HttpServer *server) override
         {
             server_ = server;
+        }
+
+        std::shared_ptr<ConnectionHandler> handler_owner() const noexcept
+        {
+            return handler_owner_;
         }
         HttpServer *get_server() const override
         {
@@ -338,6 +343,7 @@ namespace yuan::net::http
 
     private:
         HttpServer *server_ = nullptr;
+        std::shared_ptr<HttpProxy> handler_owner_;
         std::unordered_map<std::string, ProxyRoute> routes_;
         std::unordered_set<std::string> exact_route_keys_;
         std::vector<std::string> strong_prefix_route_keys_;

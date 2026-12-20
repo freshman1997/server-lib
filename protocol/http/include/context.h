@@ -1,7 +1,7 @@
 #ifndef __HTTP_REQUEST_CONTEXT_H__
 #define __HTTP_REQUEST_CONTEXT_H__
 #include "response_code.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 #include <cstdint>
 #include <memory>

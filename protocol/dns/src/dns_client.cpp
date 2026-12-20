@@ -1,9 +1,10 @@
 #include "dns_client.h"
 #include "dns_packet.h"
-#include "buffer/byte_buffer.h"
-#include "coroutine/sync_wait.h"
+#include "base/buffer/byte_buffer.h"
+#include "event/event_loop.h"
 #include "logger.h"
 #include <chrono>
+#include <exception>
 
 namespace yuan::net::dns
 {
@@ -122,9 +123,21 @@ namespace yuan::net::dns
             return false;
         }
 
-        auto result = yuan::coroutine::sync_wait(
-            rv,
-            query_async(domain, type, timeout_ms));
+        yuan::coroutine::TaskResult<DnsPacket> result;
+        auto task = query_async(domain, type, timeout_ms);
+        auto driver = [&]() -> yuan::coroutine::Task<void> {
+            co_await rv.schedule();
+            try {
+                result.value = co_await task;
+            } catch (...) {
+                result.error = std::current_exception();
+            }
+            result.completed = true;
+            rv.event_loop()->quit();
+        };
+        auto driver_task = driver();
+        driver_task.resume();
+        rv.event_loop()->loop();
         if (!result || !result.value) {
             LOG_WARN("DNS query coroutine failed");
             return false;

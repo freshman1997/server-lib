@@ -1,6 +1,6 @@
 #include "nas/nas_auth_service.h"
 
-#include "base/utils/base64.h"
+#include "base/encoding/base64.h"
 
 #include "openssl/evp.h"
 

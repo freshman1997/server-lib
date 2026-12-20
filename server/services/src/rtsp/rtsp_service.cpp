@@ -26,19 +26,18 @@ bool RtspService::init()
     return server_->init(port_);
 }
 
-void RtspService::set_runtime_context(const yuan::app::RuntimeContext &context)
+void RtspService::on_attach(const yuan::app::RuntimeContext &context)
 {
-    host_.set_runtime_context(context);
-    shared_runtime_ = context.shared_runtime;
+    host_.on_attach(context);
+    shared_runtime_ = context.services.shared_runtime;
 }
 
-void RtspService::start()
+bool RtspService::start()
 {
     if (shared_runtime_) {
-        host_.start_inline([this]() { server_->serve(); });
-        return;
+        return host_.start_inline([this]() { server_->serve(); });
     }
-    host_.start([this]() { server_->serve(); });
+    return host_.start([this]() { server_->serve(); });
 }
 
 bool RtspService::stop()

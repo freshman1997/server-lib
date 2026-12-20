@@ -1,8 +1,8 @@
 #include "plugin_protocol_service_adapter.h"
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "coroutine/io_result.h"
-#include "eventbus/event_bus.h"
+#include "base/eventbus/event_bus.h"
 #include "logger.h"
 #include "net/acceptor/acceptor_factory.h"
 #include "net/acceptor/datagram_acceptor.h"
@@ -25,7 +25,6 @@
 #include <cstddef>
 #include <cstdlib>
 #include <exception>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -50,22 +49,18 @@ namespace yuan::app
 
     struct PluginProtocolActiveConnectionTracker
     {
-        struct TrackedConnection
-        {
-            std::weak_ptr<net::Connection> connection;
-            uint64_t resource_guard_id = 0;
-        };
-
+        // Held only when stop() cannot wait on the worker running these handlers.
+        std::unique_ptr<PluginHostService> draining_host;
+        plugin::PluginStreamProtocolHandlerFactory handler_factory;
         std::mutex mutex;
         std::condition_variable cv;
-        std::unordered_map<std::uintptr_t, TrackedConnection> connections;
+        std::unordered_map<std::uintptr_t, std::weak_ptr<net::Connection>> connections;
         bool stopping = false;
     };
 
     namespace
     {
         constexpr auto kProtocolConnectionDrainTimeout = std::chrono::seconds(3);
-        constexpr auto kProtocolStopDispatchTimeout = std::chrono::seconds(1);
         constexpr std::size_t kLengthPrefixedHeaderBytes = sizeof(std::uint32_t);
 
         std::string protocol_listener_resource_description(
@@ -120,9 +115,9 @@ namespace yuan::app
 
         std::string runtime_identity_text(const RuntimeContext &runtime_context)
         {
-            return "worker=" + std::to_string(runtime_context.worker_index) +
-                   ",service_instance=" + std::to_string(runtime_context.service_instance_index) +
-                   ",active_service=" + runtime_context.active_service_name;
+            return "worker=" + std::to_string(runtime_context.worker.worker_index) +
+                   ",service_instance=" + std::to_string(runtime_context.service.instance_index) +
+                   ",active_service=" + runtime_context.service.service_name;
         }
 
         std::string runtime_identity_text(const RuntimeContext *runtime_context)
@@ -150,41 +145,6 @@ namespace yuan::app
             return joined;
         }
 
-        bool dispatch_to_runtime_and_wait(net::NetworkRuntime *runtime,
-                                          std::function<void()> callback,
-                                          std::chrono::steady_clock::duration timeout = kProtocolStopDispatchTimeout)
-        {
-            if (!callback) {
-                return true;
-            }
-            if (!runtime) {
-                callback();
-                return true;
-            }
-
-            struct DispatchState
-            {
-                std::mutex mutex;
-                std::condition_variable cv;
-                bool completed = false;
-            };
-
-            auto state = std::make_shared<DispatchState>();
-            runtime->dispatch([callback = std::move(callback), state]() mutable {
-                callback();
-                {
-                    std::lock_guard<std::mutex> lock(state->mutex);
-                    state->completed = true;
-                }
-                state->cv.notify_one();
-            });
-
-            std::unique_lock<std::mutex> lock(state->mutex);
-            return state->cv.wait_for(lock, timeout, [&]() {
-                return state->completed;
-            });
-        }
-
         plugin::PluginRunMode to_plugin_run_mode(RunMode mode)
         {
             switch (mode) {
@@ -205,22 +165,22 @@ namespace yuan::app
             std::string reason = {})
         {
             plugin::PluginProtocolServiceEvent event;
-            event.app_name = runtime_context.app_name;
+            event.app_name = runtime_context.config.app_name;
             event.plugin_name = protocol_service.plugin_id;
-            event.run_mode = to_plugin_run_mode(runtime_context.run_mode);
-            event.worker_threads = runtime_context.worker_threads;
-            event.runtime_worker_count = runtime_context.runtime_worker_count == 0
-                ? runtime_context.worker_threads
-                : runtime_context.runtime_worker_count;
-            event.worker_index = runtime_context.worker_index;
-            event.is_worker_process = runtime_context.is_worker_process;
-            event.active_service_name = runtime_context.active_service_name;
-            event.service_index = runtime_context.service_index;
-            event.service_instance_index = runtime_context.service_instance_index;
-            event.service_instance_count = runtime_context.service_instance_count == 0
+            event.run_mode = to_plugin_run_mode(runtime_context.config.run_mode);
+            event.worker_threads = runtime_context.config.worker_count;
+            event.runtime_worker_count = runtime_context.worker.worker_count == 0
+                ? runtime_context.config.worker_count
+                : runtime_context.worker.worker_count;
+            event.worker_index = runtime_context.worker.worker_index;
+            event.is_worker_process = runtime_context.worker.is_worker_process;
+            event.active_service_name = runtime_context.service.service_name;
+            event.service_index = runtime_context.service.service_index;
+            event.service_instance_index = runtime_context.service.instance_index;
+            event.service_instance_count = runtime_context.service.instance_count == 0
                 ? 1
-                : runtime_context.service_instance_count;
-            event.listener_reuse_port = runtime_context.listener_reuse_port;
+                : runtime_context.service.instance_count;
+            event.listener_reuse_port = runtime_context.service.listener_reuse_port;
             event.protocol_service_name = protocol_service.name;
             event.transport = lower_copy(
                 !protocol_service.transport.empty()
@@ -261,10 +221,10 @@ namespace yuan::app
             std::string reason = {},
             std::string reason_code = {})
         {
-            if (!runtime_context.event_bus || !event_name) {
+            if (!runtime_context.services.event_bus || !event_name) {
                 return;
             }
-            runtime_context.event_bus->publish(
+            runtime_context.services.event_bus->publish(
                 event_name,
                 make_protocol_connection_event(
                     runtime_context,
@@ -562,13 +522,13 @@ namespace yuan::app
 
             std::string peer_address() const override
             {
-                auto *conn = ctx_.native_handle();
+                auto conn = ctx_.connection();
                 return conn ? conn->get_remote_address().to_address_key() : std::string{};
             }
 
             std::string local_address() const override
             {
-                auto *conn = ctx_.native_handle();
+                auto conn = ctx_.connection();
                 return conn ? conn->get_local_address().to_address_key() : std::string{};
             }
 
@@ -687,12 +647,12 @@ namespace yuan::app
                     return;
                 }
 
+                if (host_ && resource_guard_id_ != 0) {
+                    (void)host_->untrack_plugin_resource(resource_guard_id_);
+                }
                 {
                     std::lock_guard<std::mutex> lock(tracker_->mutex);
                     tracker_->connections.erase(connection_id_);
-                }
-                if (host_ && resource_guard_id_ != 0) {
-                    (void)host_->untrack_plugin_resource(resource_guard_id_);
                 }
                 tracker_->cv.notify_all();
             }
@@ -744,65 +704,28 @@ namespace yuan::app
                 }
                 return false;
             }
-            tracker->connections[ctx.connection_id()] = PluginProtocolActiveConnectionTracker::TrackedConnection{
-                conn,
-                resource_guard_id
-            };
+            tracker->connections[ctx.connection_id()] = conn;
             return true;
         }
 
-        void request_tracked_connection_shutdown(
-            const std::shared_ptr<PluginProtocolActiveConnectionTracker> &tracker,
-            net::NetworkRuntime *runtime)
-        {
-            if (!tracker) {
-                return;
-            }
 
-            std::vector<std::shared_ptr<net::Connection> > connections;
+        void abort_tracked_connections(PluginProtocolActiveConnectionTracker &tracker)
+        {
+            std::vector<net::ConnectionPtr> connections;
             {
-                std::lock_guard<std::mutex> lock(tracker->mutex);
-                tracker->stopping = true;
-                connections.reserve(tracker->connections.size());
-                for (const auto &entry : tracker->connections) {
-                    if (auto conn = entry.second.connection.lock()) {
+                std::lock_guard<std::mutex> lock(tracker.mutex);
+                tracker.stopping = true;
+                connections.reserve(tracker.connections.size());
+                for (const auto &[id, connection] : tracker.connections) {
+                    if (auto conn = connection.lock()) {
                         connections.push_back(std::move(conn));
                     }
                 }
             }
-
-            if (connections.empty()) {
-                tracker->cv.notify_all();
-                return;
+            // A graceful close can wait for a peer to consume pending output.
+            for (const auto &conn : connections) {
+                conn->abort();
             }
-
-            auto close_connections = [connections = std::move(connections)]() {
-                for (const auto &conn : connections) {
-                    if (conn) {
-                        conn->close();
-                    }
-                }
-            };
-
-            if (runtime) {
-                runtime->dispatch(std::move(close_connections));
-            } else {
-                close_connections();
-            }
-        }
-
-        bool wait_for_tracked_connections(
-            const std::shared_ptr<PluginProtocolActiveConnectionTracker> &tracker,
-            std::chrono::steady_clock::duration timeout)
-        {
-            if (!tracker) {
-                return true;
-            }
-
-            std::unique_lock<std::mutex> lock(tracker->mutex);
-            return tracker->cv.wait_for(lock, timeout, [&]() {
-                return tracker->connections.empty();
-            });
         }
 
         void apply_recorded_fault_policy(PluginHostService *host,
@@ -1171,6 +1094,7 @@ namespace yuan::app
                           runtime_identity_text(runtime_context));
                 handler_factory_failed = true;
             }
+            handler_factory = {};
             if (handler_factory_failed) {
                 (void)co_await ctx.close_async();
                 co_return;
@@ -1431,7 +1355,6 @@ namespace yuan::app
 
         coroutine::Task<void> run_limited_stream_protocol(
             yuan::net::AsyncConnectionContext ctx,
-            plugin::PluginStreamProtocolHandlerFactory handler_factory,
             plugin::ProtocolServiceDescriptor protocol_service,
             std::shared_ptr<std::atomic<int> > active_connections,
             std::shared_ptr<PluginProtocolActiveConnectionTracker> connection_tracker,
@@ -1447,7 +1370,7 @@ namespace yuan::app
                 co_return;
             }
             TrackedConnectionGuard tracked_guard(
-                std::move(connection_tracker),
+                connection_tracker,
                 host,
                 connection_id,
                 connection_resource_id);
@@ -1463,11 +1386,12 @@ namespace yuan::app
             }
 
             const auto connection_id_for_event = connection_id;
-            const auto peer_address_for_event = ctx.native_handle()
-                ? ctx.native_handle()->get_remote_address().to_address_key()
+            auto conn_for_event = ctx.connection();
+            const auto peer_address_for_event = conn_for_event
+                ? conn_for_event->get_remote_address().to_address_key()
                 : std::string{};
-            const auto local_address_for_event = ctx.native_handle()
-                ? ctx.native_handle()->get_local_address().to_address_key()
+            const auto local_address_for_event = conn_for_event
+                ? conn_for_event->get_local_address().to_address_key()
                 : std::string{};
 
             publish_protocol_connection_event(
@@ -1483,7 +1407,7 @@ namespace yuan::app
 
             co_await run_stream_protocol(
                 std::move(ctx),
-                std::move(handler_factory),
+                connection_tracker->handler_factory,
                 std::move(protocol_service),
                 std::move(active_connections),
                 runtime_stats,
@@ -1575,18 +1499,27 @@ namespace yuan::app
 
             ~PluginDatagramConnectionHandler() override
             {
+                shutdown();
+            }
+
+            void shutdown()
+            {
+                acceptor_ = nullptr;
+                runtime_ = nullptr;
                 cleanup_timer_.cancel();
                 cleanup_timer_.reset();
                 clear_peer_states();
+                handler_.reset();
+                handler_factory_ = {};
             }
 
-            void start_idle_cleanup_timer(net::NetworkRuntime *runtime)
+            void start_idle_cleanup_timer(NonOwningPtr<net::NetworkRuntime> runtime)
             {
                 if (!runtime || idle_timeout_ms_ == 0) {
                     return;
                 }
 
-                runtime_ = runtime;
+                runtime_ = &*runtime;
                 cleanup_interval_ms_ = (std::max)(50u, (std::min)(idle_timeout_ms_, 1000u));
                 schedule_cleanup_tick();
             }
@@ -1808,7 +1741,7 @@ namespace yuan::app
                 }
 
                 std::weak_ptr<PluginDatagramConnectionHandler> weak_self = weak_from_this();
-                cleanup_timer_ = runtime_->schedule_handle(
+                cleanup_timer_ = runtime_->schedule(
                     cleanup_interval_ms_,
                     [weak_self]() {
                         if (auto self = weak_self.lock()) {
@@ -1911,11 +1844,11 @@ namespace yuan::app
         stop();
     }
 
-    void PluginProtocolServiceAdapter::set_runtime_context(const RuntimeContext &context)
+    void PluginProtocolServiceAdapter::on_attach(const RuntimeContext &context)
     {
         runtime_context_ = context;
         if (host_) {
-            host_->set_runtime_context(runtime_context_);
+            host_->on_attach(runtime_context_);
         }
     }
 
@@ -1940,7 +1873,7 @@ namespace yuan::app
         host_ = std::make_unique<PluginHostService>(
             plugin_path_,
             std::vector<std::string>{ protocol_service_.plugin_id });
-        host_->set_runtime_context(runtime_context_);
+        host_->on_attach(runtime_context_);
 
         if (!host_->init()) {
             LOG_ERROR(
@@ -2001,20 +1934,20 @@ namespace yuan::app
         return true;
     }
 
-    void PluginProtocolServiceAdapter::start()
+    bool PluginProtocolServiceAdapter::start()
     {
         if (started_) {
-            return;
+            return true;
         }
         if (!initialized_ && !init()) {
-            return;
+            return false;
         }
-        if (host_) {
-            host_->start();
+        if (host_ && !host_->start()) {
+            return false;
         }
         if (!start_protocol_listener()) {
-            if (runtime_context_.event_bus && last_start_failure_is_bind_) {
-                runtime_context_.event_bus->publish(
+            if (runtime_context_.services.event_bus && last_start_failure_is_bind_) {
+                runtime_context_.services.event_bus->publish(
                     plugin::events::plugin_protocol_service_bind_failed,
                     make_protocol_service_event(
                         runtime_context_,
@@ -2024,17 +1957,17 @@ namespace yuan::app
                             : last_start_failure_reason_));
             }
             handler_registry_.clear();
-            if (host_) {
-                host_->stop();
-            }
-            return;
+            host_.reset();
+            initialized_ = false;
+            return false;
         }
         started_ = true;
-        if (runtime_context_.event_bus) {
-            runtime_context_.event_bus->publish(
+        if (runtime_context_.services.event_bus) {
+            runtime_context_.services.event_bus->publish(
                 plugin::events::plugin_protocol_service_started,
                 make_protocol_service_event(runtime_context_, protocol_service_));
         }
+        return true;
     }
 
     bool PluginProtocolServiceAdapter::stop()
@@ -2042,14 +1975,11 @@ namespace yuan::app
         const bool was_started = started_;
         stop_protocol_listener();
         handler_registry_.clear();
-        if (host_) {
-            host_->stop();
-            host_.reset();
-        }
+        host_.reset();
         started_ = false;
         initialized_ = false;
-        if (was_started && runtime_context_.event_bus) {
-            runtime_context_.event_bus->publish(
+        if (was_started && runtime_context_.services.event_bus) {
+            runtime_context_.services.event_bus->publish(
                 plugin::events::plugin_protocol_service_stopped,
                 make_protocol_service_event(runtime_context_, protocol_service_));
         }
@@ -2202,7 +2132,7 @@ namespace yuan::app
                 runtime_identity_text(runtime_context_));
         }
 
-        auto *runtime = runtime_context_.shared_runtime;
+        auto runtime = runtime_context_.services.shared_runtime;
         if (!runtime) {
             LOG_ERROR(
                 "plugin protocol service '{}.{}' requires a worker-owned NetworkRuntime [{}]",
@@ -2213,7 +2143,7 @@ namespace yuan::app
         }
 
         net::ListenOptions options;
-        options.reuse_port = runtime_context_.listener_reuse_port;
+        options.reuse_port = runtime_context_.service.listener_reuse_port;
 
         if (transport == "udp") {
             auto datagram_factory = handler_registry_.find_datagram_handler(handler_name);
@@ -2227,11 +2157,11 @@ namespace yuan::app
                 return fail_start("datagram handler '" + handler_name + "' was not registered");
             }
 
-            auto socket = std::make_unique<net::Socket>(
+            net::Socket socket(
                 protocol_service_.host.empty() ? "0.0.0.0" : protocol_service_.host,
                 protocol_service_.port,
                 true);
-            if (!socket || !socket->valid()) {
+            if (!socket.valid()) {
                 LOG_ERROR(
                     "plugin protocol service '{}.{}' failed to create udp socket [{}]",
                     protocol_service_.plugin_id,
@@ -2240,7 +2170,7 @@ namespace yuan::app
                 return fail_start("failed to create udp socket");
             }
 
-            if (!socket->apply_listen_options(options)) {
+            if (!socket.apply_listen_options(options)) {
                 LOG_ERROR(
                     "plugin protocol service '{}.{}' failed to apply udp listen options [{}]",
                     protocol_service_.plugin_id,
@@ -2248,8 +2178,8 @@ namespace yuan::app
                     runtime_identity_text(runtime_context_));
                 return fail_start("failed to apply udp listen options");
             }
-            socket->set_none_block(true);
-            if (!socket->bind()) {
+            socket.set_non_blocking(true);
+            if (!socket.bind()) {
                 LOG_ERROR(
                     "plugin protocol service '{}.{}' failed to bind {}://{}:{} [{}]",
                     protocol_service_.plugin_id,
@@ -2265,9 +2195,8 @@ namespace yuan::app
                     true);
             }
 
-            const auto local_endpoint = socket->get_local_address().to_address_key();
-            auto datagram_acceptor = std::unique_ptr<net::DatagramAcceptor>(
-                net::create_datagram_acceptor(socket.release(), *runtime));
+            const auto local_endpoint = socket.local_address().to_address_key();
+            auto datagram_acceptor = net::create_datagram_acceptor(std::move(socket), *runtime);
             if (!datagram_acceptor || !datagram_acceptor->listen()) {
                 LOG_ERROR(
                     "plugin protocol service '{}.{}' failed to start udp acceptor [{}]",
@@ -2292,10 +2221,7 @@ namespace yuan::app
                 runtime_context_);
             datagram_handler->start_idle_cleanup_timer(runtime);
 
-            runtime->register_acceptor(
-                datagram_acceptor.get(),
-                datagram_handler,
-                datagram_acceptor->endpoint_channel());
+            runtime->register_acceptor(*datagram_acceptor, datagram_handler);
 
             datagram_acceptor_ = std::move(datagram_acceptor);
             if (host_) {
@@ -2338,23 +2264,22 @@ namespace yuan::app
 
         auto active_connections = std::make_shared<std::atomic<int> >(0);
         connection_tracker_ = std::make_shared<PluginProtocolActiveConnectionTracker>();
+        connection_tracker_->handler_factory = std::move(handler_factory);
         if (!runtime_stats_) {
             runtime_stats_ = std::make_shared<PluginProtocolServiceRuntimeStats>();
         }
         reset_runtime_stats(runtime_stats_);
         auto captured_service = protocol_service_;
-        auto captured_handler_factory = std::move(handler_factory);
         auto captured_connection_tracker = connection_tracker_;
         auto captured_runtime_stats = runtime_stats_;
         auto *captured_host = host_.get();
         auto captured_runtime_context = runtime_context_;
         auto listener = std::make_unique<net::AsyncListenerHost>();
         listener->set_connection_handler(
-            [captured_handler_factory, captured_service, active_connections, captured_connection_tracker, captured_runtime_stats, captured_host, captured_runtime_context](
+            [captured_service, active_connections, captured_connection_tracker, captured_runtime_stats, captured_host, captured_runtime_context](
                 net::AsyncConnectionContext ctx) {
                 return run_limited_stream_protocol(
                     std::move(ctx),
-                    captured_handler_factory,
                     captured_service,
                     active_connections,
                     captured_connection_tracker,
@@ -2379,9 +2304,14 @@ namespace yuan::app
                 true);
         }
 
-        auto task = listener->run_async();
-        task.resume();
-        task.detach();
+        if (!runtime->run_in_loop_sync([&listener]() {
+                auto task = listener->run_async();
+                task.resume();
+                task.detach();
+            })) {
+            connection_tracker_.reset();
+            return fail_start("event loop unavailable while starting the tcp listener");
+        }
 
         listener_ = std::move(listener);
         if (host_) {
@@ -2400,47 +2330,66 @@ namespace yuan::app
 
     void PluginProtocolServiceAdapter::stop_protocol_listener()
     {
+        if (!listener_ && !datagram_acceptor_ && !connection_tracker_) {
+            return;
+        }
         if (listener_resource_id_ != 0 && host_) {
             (void)host_->untrack_plugin_resource(listener_resource_id_);
             listener_resource_id_ = 0;
         }
 
-        auto *runtime = runtime_context_.shared_runtime;
-        auto tracker = connection_tracker_;
-        if (datagram_acceptor_) {
-            std::shared_ptr<net::DatagramAcceptor> datagram_acceptor(datagram_acceptor_.release());
-            const bool closed_on_runtime = dispatch_to_runtime_and_wait(
-                runtime,
-                [datagram_acceptor]() {
-                    datagram_acceptor->close();
-                });
-            if (!closed_on_runtime) {
-                datagram_acceptor->close();
+        auto runtime = runtime_context_.services.shared_runtime;
+        auto *loop = runtime ? &runtime->event_loop() : nullptr;
+        auto tracker = std::move(connection_tracker_);
+        auto close_listeners = [&]() {
+            if (datagram_acceptor_) {
+                auto handler = std::static_pointer_cast<PluginDatagramConnectionHandler>(
+                    datagram_acceptor_->connection_handler());
+                datagram_acceptor_->close();
+                datagram_acceptor_.reset();
+                if (handler) {
+                    handler->shutdown();
+                }
             }
-            datagram_acceptor.reset();
+            if (listener_) {
+                listener_->close();
+                listener_.reset();
+            }
+            if (tracker) {
+                tracker->handler_factory = {};
+                abort_tracked_connections(*tracker);
+            }
+        };
+        if (!loop || !loop->run_in_loop_sync(close_listeners)) {
+            close_listeners();
         }
-        if (listener_) {
-            std::shared_ptr<net::AsyncListenerHost> listener(listener_.release());
-            const bool closed_on_runtime = dispatch_to_runtime_and_wait(
-                runtime,
-                [listener]() {
-                    listener->close();
-                });
-            if (!closed_on_runtime) {
-                listener->close();
-            }
-            listener.reset();
+        if (!tracker) {
+            return;
         }
-        if (tracker) {
-            request_tracked_connection_shutdown(tracker, runtime);
-            if (!wait_for_tracked_connections(tracker, kProtocolConnectionDrainTimeout)) {
-                LOG_WARN(
-                    "plugin protocol service '{}.{}' still has active connections after shutdown drain timeout [{}]",
-                    protocol_service_.plugin_id,
-                    protocol_service_.name,
-                    runtime_identity_text(runtime_context_));
-            }
-            connection_tracker_.reset();
+
+        std::unique_lock<std::mutex> lock(tracker->mutex);
+        auto drained = [&]() { return tracker->connections.empty(); };
+        if (!drained() && loop && !loop->is_running()) {
+            // Bootstrap stops the loop before stopping its services. Run only the
+            // loop's shutdown pass to resume closed I/O waiters and finish cleanup.
+            lock.unlock();
+            runtime->stop();
+            runtime->run();
+            lock.lock();
+        }
+        if (!drained() && loop && !loop->is_in_loop_thread() &&
+            !tracker->cv.wait_for(lock, kProtocolConnectionDrainTimeout, drained)) {
+            LOG_WARN(
+                "plugin protocol service '{}.{}' still has active connections after shutdown drain timeout [{}]",
+                protocol_service_.plugin_id,
+                protocol_service_.name,
+                runtime_identity_text(runtime_context_));
+        }
+        if (!drained()) {
+            // A handler still owns a reference to the tracker. Keep its plugin loaded
+            // until the handler and any in-flight plugin objects have been destroyed.
+            handler_registry_.clear();
+            tracker->draining_host = std::move(host_);
         }
     }
 
@@ -2457,8 +2406,6 @@ namespace yuan::app
         descriptor.type_name = protocol_service.type.empty()
             ? "plugin.protocol"
             : "plugin.protocol." + protocol_service.type;
-        descriptor.contract_id = protocol_service.contract_id;
-        descriptor.contract_version = protocol_service.contract_version;
         descriptor.placement = placement;
         descriptor.endpoints.push_back(ServiceEndpoint{
             protocol_service.name,

@@ -3,12 +3,12 @@
 
 #include "tracker/announce_event.h"
 #include "torrent_meta.h"
-#include "coroutine/runtime.h"
+#include "coroutine/runtime_view.h"
 #include "coroutine/task.h"
 #include "net/async/async_datagram_client.h"
 #include "net/runtime/network_runtime.h"
 #include "net/socket/inet_address.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include <string>
 #include <vector>
 #include <functional>

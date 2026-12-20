@@ -2,7 +2,6 @@
 #include "ssh_handler.h"
 #include "ssh_config.h"
 #include "protocol/ssh_message_codec.h"
-#include "base/owner_ptr.h"
 
 #include <algorithm>
 
@@ -426,7 +425,7 @@ namespace yuan::net::ssh
     {
         auto id = next_session_id_.fetch_add(1, std::memory_order_relaxed);
         auto session = std::make_unique<SshSession>(id, server);
-        auto *ptr = yuan::base::owner_ptr(session);
+        auto *ptr = (session).get();
         std::lock_guard<std::mutex> lock(mutex_);
         sessions_.emplace(id, std::move(session));
         return ptr;
@@ -436,7 +435,7 @@ namespace yuan::net::ssh
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = sessions_.find(session_id);
-        return it != sessions_.end() ? yuan::base::owner_ptr(it->second) : nullptr;
+        return it != sessions_.end() ? (it->second).get() : nullptr;
     }
 
     void SshSessionManager::remove_session(uint64_t session_id)

@@ -16,7 +16,7 @@
 #include "auth/smb_spnego.h"
 #include "crypto/smb_crypto.h"
 #include "crypto/smb_key_derivation.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include <cstdint>
 #include <functional>
 #include <memory>

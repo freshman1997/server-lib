@@ -1,8 +1,8 @@
-cmake_minimum_required(VERSION 3.12)
+cmake_minimum_required(VERSION 3.16)
 project(core-modules)
 
-if(NOT TARGET CoreBase)
+if (NOT TARGET CoreBase)
     add_subdirectory(base)
 endif()
-add_subdirectory(core)
+add_subdirectory(runtime)
 add_subdirectory(app)

@@ -59,7 +59,7 @@ namespace mini_nginx
         }
 
         yuan::app::RuntimeContext context;
-        context.app_name = "mini-nginx";
+        context.config.app_name = "mini-nginx";
         const int requested_worker_processes = cfg.worker_processes < 1 ? 1 : cfg.worker_processes;
         int effective_worker_processes = requested_worker_processes;
         if (requested_worker_processes > 1) {
@@ -67,10 +67,8 @@ namespace mini_nginx
             std::cerr << "worker_processes>1 requires POSIX multi-process mode; falling back to one worker on Windows\n";
             effective_worker_processes = 1;
 #else
-            context.run_mode = yuan::app::RunMode::multi_process;
-            context.worker_threads = static_cast<std::size_t>(requested_worker_processes);
-            context.runtime_workers.worker_count = static_cast<std::size_t>(requested_worker_processes);
-            context.runtime_workers.process_mode = yuan::app::WorkerProcessMode::process_per_worker;
+            context.config.run_mode = yuan::app::RunMode::multi_process;
+            context.config.worker_count = static_cast<std::size_t>(requested_worker_processes);
 #endif
         }
 
@@ -80,8 +78,6 @@ namespace mini_nginx
         yuan::app::ServiceDescriptor http_descriptor;
         http_descriptor.name = "http";
         http_descriptor.type_name = "yuan::server::HttpService";
-        http_descriptor.contract_id = "server.http";
-        http_descriptor.contract_version = 1;
         http_descriptor.placement.mode = effective_worker_processes > 1
                                              ? yuan::app::PlacementMode::all_workers
                                              : yuan::app::PlacementMode::singleton;
@@ -166,9 +162,10 @@ namespace mini_nginx
                 }
             }
 
+            const auto snapshot = bootstrap.supervisor_snapshot();
             if (bootstrap.process_role() == yuan::app::ProcessRole::supervisor &&
-                (bootstrap.has_failed_workers() ||
-                 (!bootstrap.has_running_workers() && !bootstrap.has_recovering_workers()))) {
+                (snapshot.failed_workers != 0 ||
+                 (snapshot.running_workers == 0 && snapshot.recovering_workers == 0))) {
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(200));

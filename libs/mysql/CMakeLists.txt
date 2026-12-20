@@ -232,7 +232,7 @@ target_compile_features(YuanMysql PUBLIC cxx_std_20)
 target_include_directories(YuanMysql PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
-target_link_libraries(YuanMysql PUBLIC yuan_mysqlclient Core)
+target_link_libraries(YuanMysql PUBLIC yuan_mysqlclient CoreRuntime)
 
 if(WIN32)
     target_link_libraries(YuanMysql PUBLIC ws2_32 crypt32 secur32 advapi32 bcrypt shlwapi)

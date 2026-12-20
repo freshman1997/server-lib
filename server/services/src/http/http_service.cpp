@@ -44,45 +44,29 @@ namespace yuan::server
         return true;
     }
 
-    void HttpService::set_runtime_context(const yuan::app::RuntimeContext &context)
+    void HttpService::on_attach(const yuan::app::RuntimeContext &context)
     {
         runtime_context_ = context;
-        host_.set_runtime_context(context);
-        shared_runtime_ = context.shared_runtime;
-        if (context.listener_reuse_port) {
+        host_.on_attach(context);
+        shared_runtime_ = context.services.shared_runtime;
+        if (context.service.listener_reuse_port) {
             config_.listen_options.reuse_port = true;
             if (server_) {
                 server_->set_listen_options(config_.listen_options);
             }
         }
     }
-
-    yuan::timer::TimerManager *HttpService::resource_usage_timer_manager()
-    {
-        if (shared_runtime_) {
-            return shared_runtime_->timer_manager();
-        }
-        auto *runtime = server_ ? server_->runtime() : nullptr;
-        return runtime ? runtime->timer_manager() : nullptr;
-    }
-
-    const char *HttpService::resource_usage_report_name() const
-    {
-        return runtime_context_.app_name.empty() ? "http" : runtime_context_.app_name.c_str();
-    }
-
     void HttpService::set_server_configurator(ServerConfigurator configurator)
     {
         server_configurator_ = std::move(configurator);
     }
 
-    void HttpService::start()
+    bool HttpService::start()
     {
         if (shared_runtime_) {
-            host_.start_inline([this]() { server_->serve(); });
-            return;
+            return host_.start_inline([this]() { server_->serve(); });
         }
-        host_.start([this]() { server_->serve(); });
+        return host_.start([this]() { server_->serve(); });
     }
 
     bool HttpService::stop()
@@ -93,12 +77,18 @@ namespace yuan::server
             }
         };
 
-        auto *runtime = shared_runtime_;
+        auto runtime = shared_runtime_;
         if (!runtime && server_) {
             runtime = server_->runtime();
         }
 
-        if (runtime && runtime->event_loop() && host_.is_started()) {
+        if (runtime && host_.is_started()) {
+            if (runtime->is_in_loop_thread()) {
+                stop_server();
+                host_.stop();
+                return true;
+            }
+
             auto done = std::make_shared<std::promise<void>>();
             auto future = done->get_future();
             runtime->dispatch([stop_server, done]() mutable {

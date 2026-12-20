@@ -9,7 +9,7 @@ add_executable(release_ssh_server
     server/ssh_server_handler.cpp
 )
 target_compile_features(release_ssh_server PUBLIC cxx_std_20)
-target_link_libraries(release_ssh_server PUBLIC Core SshProto)
+target_link_libraries(release_ssh_server PUBLIC CoreRuntime SshProto)
 target_include_directories(release_ssh_server PUBLIC
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/protocol/ssh/include"
@@ -34,7 +34,7 @@ add_executable(release_ssh_cli
     client/ssh_cli_transport.cpp
 )
 target_compile_features(release_ssh_cli PUBLIC cxx_std_20)
-target_link_libraries(release_ssh_cli PUBLIC SshProto Core)
+target_link_libraries(release_ssh_cli PUBLIC SshProto CoreRuntime)
 target_include_directories(release_ssh_cli PUBLIC "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/protocol/ssh/include")
 if (YUAN_GLOBAL_STATIC_LINK AND UNIX AND NOT APPLE)
     target_link_options(release_ssh_cli PRIVATE "-static-libgcc" "-static-libstdc++")

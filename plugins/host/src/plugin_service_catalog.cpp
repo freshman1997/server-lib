@@ -1,9 +1,8 @@
 #include "plugin_service_catalog.h"
 
-#include "service.h"
-#include "service_registry.h"
+#include "app/service.h"
+#include "app/service_registry.h"
 
-#include <typeinfo>
 #include <utility>
 
 namespace yuan::app
@@ -30,8 +29,8 @@ std::vector<plugin::HostServiceDescriptor> PluginServiceCatalog::list_services()
         plugin::HostServiceDescriptor descriptor;
         descriptor.name = service.name;
         descriptor.type_name = service.type_name;
-        descriptor.contract_id = service.contract_id;
-        descriptor.contract_version = service.contract_version;
+        descriptor.contract_id = service.type_name.empty() ? service.name : service.type_name;
+        descriptor.contract_version = 1;
         descriptors.push_back(std::move(descriptor));
     }
 
@@ -42,10 +41,6 @@ std::any PluginServiceCatalog::get_service(const std::string &name) const
 {
     if (!registry_) {
         return {};
-    }
-    auto typed = registry_->find_typed_service(name);
-    if (typed.has_value()) {
-        return typed;
     }
     auto svc = registry_->find_service(name);
     if (!svc) {
@@ -68,8 +63,8 @@ bool PluginServiceCatalog::describe_service(const std::string &name,
 
     descriptor.name = app_descriptor.name;
     descriptor.type_name = app_descriptor.type_name;
-    descriptor.contract_id = app_descriptor.contract_id;
-    descriptor.contract_version = app_descriptor.contract_version;
+    descriptor.contract_id = app_descriptor.type_name.empty() ? app_descriptor.name : app_descriptor.type_name;
+    descriptor.contract_version = 1;
     return true;
 }
 

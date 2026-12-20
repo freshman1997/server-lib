@@ -1,7 +1,7 @@
 #include "nat/dht_node.h"
 #include "nat/nat_config.h"
 #include "base/time.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "structure/bencoding.h"
 #include "net/acceptor/acceptor_factory.h"
 #include "net/acceptor/datagram_acceptor.h"
@@ -166,21 +166,21 @@ namespace yuan::net::bit_torrent
 
         int32_t bind_port = config.dht_port > 0 ? config.dht_port : config.listen_port;
 
-        auto sock = std::make_unique<net::Socket>("", bind_port, true);
-        if (!sock->valid()) {
+        net::Socket sock("", bind_port, true);
+        if (!sock.valid()) {
             return false;
         }
 
-        sock->set_reuse(true);
-        sock->set_none_block(true);
+        sock.set_reuse(true);
+        sock.set_non_blocking(true);
 
-        acceptor_.reset(net::create_datagram_acceptor(sock.release(), runtime_->runtime_view()));
-        if (!acceptor_->listen()) {
+        acceptor_ = net::create_datagram_acceptor(std::move(sock), runtime_->runtime_view());
+        if (!acceptor_ || !acceptor_->listen()) {
             acceptor_.reset();
             return false;
         }
 
-        runtime_->register_acceptor(acceptor_, make_non_owning_handler(this), acceptor_->endpoint_channel());
+        runtime_->register_acceptor(*acceptor_, std::shared_ptr<net::ConnectionHandler>(this, [](net::ConnectionHandler *) {}));
 
         port_ = bind_port;
         running_ = true;

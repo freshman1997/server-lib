@@ -1,6 +1,5 @@
 #include "base/time.h"
 #include "event/event_loop.h"
-#include "net/channel/channel.h"
 #include "net/poller/poller.h"
 #include "timer/heap_timer_manager.h"
 #include "timer/timer_manager.h"
@@ -44,14 +43,16 @@ namespace
             return 0;
         }
 
-        void update_channel(yuan::net::Channel *channel) override
+        void update(int fd, yuan::net::IoEvent events, uint64_t generation) override
         {
-            (void)channel;
+            (void)fd;
+            (void)events;
+            (void)generation;
         }
 
-        void remove_channel(yuan::net::Channel *channel) override
+        void remove(int fd) override
         {
-            (void)channel;
+            (void)fd;
         }
 
         uint32_t last_timeout = 0;
@@ -69,7 +70,7 @@ namespace
         });
 
         assert(timer);
-        yuan::base::time::advance_steady_time_for_test(10);
+        yuan::base::time::test::advance_steady_ms(10);
         manager.run_due_timers();
         assert(fired == 1);
         assert(!timer);
@@ -84,7 +85,7 @@ namespace
 
         assert(timer);
         for (int i = 0; i < 3; ++i) {
-            yuan::base::time::advance_steady_time_for_test(5);
+            yuan::base::time::test::advance_steady_ms(5);
             manager.run_due_timers();
         }
         assert(fired == 3);
@@ -107,7 +108,7 @@ namespace
         assert(!later);
         assert(manager.poll_timeout(50, 50) == 10);
 
-        yuan::base::time::advance_steady_time_for_test(10);
+        yuan::base::time::test::advance_steady_ms(10);
         manager.run_due_timers();
         assert(fired == 1);
         assert(!soon);
@@ -124,9 +125,8 @@ namespace
         yuan::net::EventLoop loop(&poller, &timers);
         poller.set_loop(&loop);
 
-        yuan::net::Channel channel(12345);
-        channel.enable_read();
-        loop.update_channel(&channel);
+        auto watch = loop.watch_fd(12345, yuan::net::IoEvent::read, [](yuan::net::IoEvent) {});
+        assert(watch.active());
         loop.loop();
 
         assert(poller.poll_count == 1);
@@ -137,7 +137,7 @@ namespace
 
 int main()
 {
-    yuan::base::time::set_steady_time_for_test(1000);
+    yuan::base::time::test::set_steady_ms(1000);
     {
         yuan::timer::HeapTimerManager manager;
         run_once(manager);
@@ -145,7 +145,7 @@ int main()
         run_cancelled_timer_cleanup(manager);
     }
 
-    yuan::base::time::set_steady_time_for_test(2000);
+    yuan::base::time::test::set_steady_ms(2000);
     {
         yuan::timer::WheelTimerManager manager;
         run_once(manager);
@@ -159,7 +159,7 @@ int main()
     auto automatic = yuan::timer::create_timer_manager(yuan::timer::TimerBackend::automatic);
     assert(automatic);
     assert(std::string(automatic->backend_name()) == "heap");
-    yuan::base::time::set_steady_time_for_test(2500);
+    yuan::base::time::test::set_steady_ms(2500);
     auto automatic_long_timer = automatic->after(30000, []() {});
     assert(automatic_long_timer);
     assert(automatic->poll_timeout(50, 50) == 50);
@@ -169,17 +169,17 @@ int main()
     assert(wheel);
     assert(std::string(wheel->backend_name()) == "wheel");
 
-    yuan::base::time::set_steady_time_for_test(3000);
+    yuan::base::time::test::set_steady_ms(3000);
     auto long_timer = wheel->after(30000, []() {});
     assert(long_timer);
     assert(wheel->poll_timeout(50, 50) == wheel->get_time_unit());
     assert(wheel->poll_timeout(50, 1) == 1);
     long_timer.cancel();
 
-    yuan::base::time::set_steady_time_for_test(4000);
+    yuan::base::time::test::set_steady_ms(4000);
     registered_channel_uses_capped_timer_timeout();
 
-    yuan::base::time::reset_test_time();
+    yuan::base::time::test::reset();
     std::cout << "timer backend test passed\n";
     return 0;
 }

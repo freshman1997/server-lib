@@ -2,7 +2,7 @@
 #define __BIT_TORRENT_NAT_PEER_LISTENER_H__
 
 #include "peer_wire/peer_connection.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "net/handler/connection_handler.h"
 #include "net/runtime/network_runtime.h"
 #include <functional>

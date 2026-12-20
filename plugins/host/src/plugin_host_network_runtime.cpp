@@ -17,7 +17,7 @@ namespace yuan::app
         std::unordered_map<plugin::HostTimerId, timer::TimerHandle> timer_handles;
     };
 
-    PluginHostNetworkRuntime::PluginHostNetworkRuntime(net::NetworkRuntime * runtime)
+    PluginHostNetworkRuntime::PluginHostNetworkRuntime(NonOwningPtr<net::NetworkRuntime> runtime)
         : runtime_(runtime)
         , timer_registry_(std::make_shared<TimerRegistry>())
     {

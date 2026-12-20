@@ -11,7 +11,7 @@
 #if YUAN_ENABLE_SSH_SFTP
 #include "sftp/ssh_file_system.h"
 #endif
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "coroutine/task.h"
 #include "net/async/async_listener_host.h"
 #include "net/async/async_connection_context.h"
@@ -40,7 +40,7 @@ namespace yuan::net::ssh
         void serve();
         void stop();
 
-        NetworkRuntime *runtime() const noexcept
+        NonOwningPtr<NetworkRuntime> runtime() const noexcept
         {
             return listener_.runtime();
         }

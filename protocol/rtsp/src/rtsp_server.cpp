@@ -1,7 +1,7 @@
 #include "rtsp_server.h"
 
-#include "buffer/byte_buffer.h"
-#include "base/utils/base64.h"
+#include "base/buffer/byte_buffer.h"
+#include "base/encoding/base64.h"
 #include "logger.h"
 #include "net/socket/socket_ops.h"
 #include "rtsp_parser.h"

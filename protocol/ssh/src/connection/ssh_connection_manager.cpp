@@ -7,7 +7,6 @@
 #include "ssh_config.h"
 #include "ssh_session.h"
 #include "ssh_server.h"
-#include "base/owner_ptr.h"
 
 #include <algorithm>
 
@@ -212,7 +211,7 @@ namespace yuan::net::ssh
         channel->set_remote_max_packet(max_packet_size);
         channel->set_state(SshChannel::State::open);
 
-        auto *ptr = yuan::base::owner_ptr(channel);
+        auto *ptr = (channel).get();
         std::lock_guard<std::mutex> lock(channels_mutex_);
         channels_.emplace(local_id, std::move(channel));
         return ptr;
@@ -222,7 +221,7 @@ namespace yuan::net::ssh
     {
         std::lock_guard<std::mutex> lock(channels_mutex_);
         auto it = channels_.find(local_id);
-        return it != channels_.end() ? yuan::base::owner_ptr(it->second) : nullptr;
+        return it != channels_.end() ? (it->second).get() : nullptr;
     }
 
     SshChannel *SshConnectionManager::find_channel_by_remote(uint32_t remote_id)
@@ -233,7 +232,7 @@ namespace yuan::net::ssh
                         ch
                     ] : channels_) {
             if (ch->remote_id() == remote_id) {
-                return yuan::base::owner_ptr(ch);
+                return (ch).get();
             }
         }
         return nullptr;
@@ -290,7 +289,7 @@ namespace yuan::net::ssh
         channel->set_remote_max_packet(msg.maximum_packet_size);
         channel->set_state(SshChannel::State::open);
 
-        if (!effective_handler->on_channel_open(session_, msg.channel_type, yuan::base::owner_ptr(channel))) {
+        if (!effective_handler->on_channel_open(session_, msg.channel_type, (channel).get())) {
             return build_channel_open_failure(msg.sender_channel,
                                               SshChannelOpenFailureReason::SSH_OPEN_ADMINISTRATIVELY_PROHIBITED,
                                               "Channel open denied");
@@ -323,7 +322,7 @@ namespace yuan::net::ssh
                                                   "Target blocked by permitopen");
             }
 
-            if (!effective_handler->on_direct_tcpip(session_, yuan::base::owner_ptr(channel),
+            if (!effective_handler->on_direct_tcpip(session_, (channel).get(),
                                                     open_data->target_host, open_data->target_port)) {
                 return build_channel_open_failure(msg.sender_channel,
                                                   SshChannelOpenFailureReason::SSH_OPEN_ADMINISTRATIVELY_PROHIBITED,
@@ -344,7 +343,7 @@ namespace yuan::net::ssh
                                               "Unknown channel type: " + msg.channel_type);
         }
 
-        auto *ptr = yuan::base::owner_ptr(channel);
+        auto *ptr = (channel).get();
         {
             std::lock_guard<std::mutex> lock(channels_mutex_);
             channels_.emplace(local_id, std::move(channel));
@@ -579,7 +578,7 @@ namespace yuan::net::ssh
                         channel->terminal_session_state().subsystem_requested = true;
                         if (it != subsystem_factories_.end()) {
                             auto subsystem_handler = it->second();
-                            auto *raw = yuan::base::owner_ptr(subsystem_handler);
+                            auto *raw = (subsystem_handler).get();
                             channel->set_handler(std::move(subsystem_handler));
                             raw->on_open(channel);
                         }
@@ -1051,7 +1050,7 @@ namespace yuan::net::ssh
             if (it == channels_.end()) {
                 return false;
             }
-            channel = yuan::base::owner_ptr(it->second);
+            channel = (it->second).get();
             channel->set_handler(std::move(handler));
         }
         return channel != nullptr;

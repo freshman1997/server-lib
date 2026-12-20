@@ -2,7 +2,7 @@
 #include "common/websocket_config.h"
 #include "common/websocket_protocol.h"
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 #include <cstdint>
 #include <iostream>

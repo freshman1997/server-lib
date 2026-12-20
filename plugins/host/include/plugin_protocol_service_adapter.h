@@ -1,11 +1,11 @@
 #ifndef __YUAN_APP_PLUGIN_PROTOCOL_SERVICE_ADAPTER_H__
 #define __YUAN_APP_PLUGIN_PROTOCOL_SERVICE_ADAPTER_H__
 
-#include "application.h"
+#include "app/application.h"
 #include "plugin/plugin_manifest.h"
 #include "plugin/plugin_protocol_handler.h"
-#include "service.h"
-#include "service_registry.h"
+#include "app/service.h"
+#include "app/service_registry.h"
 
 #include <cstdint>
 #include <memory>
@@ -53,16 +53,17 @@ namespace yuan::app
 
     struct PluginProtocolActiveConnectionTracker;
 
-    class PluginProtocolServiceAdapter final : public Service, public RuntimeContextAwareService
+    class PluginProtocolServiceAdapter final : public Service
     {
     public:
         PluginProtocolServiceAdapter(std::string plugin_path,
                                      plugin::ProtocolServiceDescriptor protocol_service);
         ~PluginProtocolServiceAdapter() override;
 
-        void set_runtime_context(const RuntimeContext &context) override;
+        void on_attach(const RuntimeContext &context) override;
+        void set_runtime_context(const RuntimeContext &context);
         bool init() override;
-        void start() override;
+        bool start() override;
         bool stop() override;
 
         const std::string &plugin_path() const noexcept;

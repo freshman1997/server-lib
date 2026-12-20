@@ -2,7 +2,7 @@
 #include "entry/data_handler.h"
 #include "entry/server.h"
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "net/runtime/network_runtime.h"
 
 #include <atomic>

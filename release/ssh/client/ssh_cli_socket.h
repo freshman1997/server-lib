@@ -1,7 +1,7 @@
 #ifndef YUAN_RELEASE_SSH_CLI_SOCKET_H
 #define YUAN_RELEASE_SSH_CLI_SOCKET_H
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "transport/ssh_transport.h"
 
 #include <cstdint>

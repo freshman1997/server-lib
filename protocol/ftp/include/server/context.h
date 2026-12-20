@@ -5,13 +5,17 @@
 #include <set>
 #include <string>
 
-#include "singleton/singleton.h"
-
 namespace yuan::net::ftp
 {
-    class ServerContext : public singleton::Singleton<ServerContext>, public std::enable_shared_from_this<ServerContext>
+    class ServerContext : public std::enable_shared_from_this<ServerContext>
     {
     public:
+        static std::shared_ptr<ServerContext> get_instance()
+        {
+            static auto instance = std::make_shared<ServerContext>();
+            return instance;
+        }
+
         ServerContext();
         std::string get_server_work_dir();
         void set_server_work_dir(const std::string &dir);

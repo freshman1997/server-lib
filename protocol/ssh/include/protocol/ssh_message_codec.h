@@ -3,7 +3,7 @@
 
 #include "protocol/ssh_constants.h"
 #include "protocol/ssh_structures.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include <cstddef>
 #include <cstdint>
 #include <optional>

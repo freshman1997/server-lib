@@ -1,10 +1,10 @@
 #include "shadowsocks_server.h"
 
-#include "buffer/byte_buffer.h"
-#include "coroutine/connect_awaitable.h"
+#include "base/buffer/byte_buffer.h"
+#include "coroutine/io_awaitable.h"
 #include "coroutine/io_result.h"
-#include "coroutine/stream_io_awaitable.h"
-#include "endian/endian.hpp"
+#include "coroutine/io_awaitable.h"
+#include "base/endian.h"
 #include "logger.h"
 #include "net/acceptor/acceptor_factory.h"
 #include "net/acceptor/datagram_acceptor.h"
@@ -253,19 +253,19 @@ namespace yuan::net::shadowsocks
                 bind_host = "0.0.0.0";
             }
 
-            auto udp_sock = std::make_unique<Socket>(bind_host, config_.port, true);
-            udp_sock->set_none_block(true);
-            udp_sock->set_reuse(true);
-            if (!udp_sock->valid() || !udp_sock->bind()) {
+            Socket udp_sock(bind_host, config_.port, true);
+            udp_sock.set_non_blocking(true);
+            udp_sock.set_reuse(true);
+            if (!udp_sock.valid() || !udp_sock.bind()) {
                 LOG_ERROR("shadowsocks server: failed to bind UDP {}:{}", bind_host, config_.port);
             } else {
-                auto *rt = listener_.runtime();
-                udp_acceptor_.reset(create_datagram_acceptor(udp_sock.release(), *rt));
+                auto rt = listener_.runtime();
+                udp_acceptor_ = create_datagram_acceptor(std::move(udp_sock), *rt);
                 if (!udp_acceptor_ || !udp_acceptor_->listen()) {
                     LOG_ERROR("shadowsocks server: failed to listen UDP {}:{}", bind_host, config_.port);
                     udp_acceptor_.reset();
                 } else {
-                    rt->register_acceptor(udp_acceptor_, make_non_owning_handler(&udp_relay_handler_), udp_acceptor_->endpoint_channel());
+                    rt->register_acceptor(*udp_acceptor_, std::shared_ptr<ConnectionHandler>(&udp_relay_handler_, [](ConnectionHandler *) {}));
                     LOG_INFO("shadowsocks server: UDP relay enabled on {}:{}", bind_host, config_.port);
                 }
             }
@@ -310,7 +310,7 @@ namespace yuan::net::shadowsocks
         return config_;
     }
 
-    NetworkRuntime *ShadowsocksServer::runtime() const noexcept
+    NonOwningPtr<NetworkRuntime> ShadowsocksServer::runtime() const noexcept
     {
         return listener_.runtime();
     }
@@ -430,7 +430,7 @@ namespace yuan::net::shadowsocks
             return;
         }
 
-        auto *endpoint = udp_conn->datagram_instance()->acceptor();
+        auto *endpoint = udp_conn->datagram_instance()->endpoint();
         if (!endpoint) {
             return;
         }
@@ -533,9 +533,10 @@ namespace yuan::net::shadowsocks
         }
 
         if (auto *instance = udp_acceptor_->get_udp_instance()) {
-            auto pair = instance->on_recv(target_addr);
-            if (pair.first && pair.second) {
-                udp_conn_to_client_[pair.second.get()] = assoc->client_conn.get();
+            bool is_new = false;
+            auto peer_conn = instance->get_or_create_peer(target_addr, &is_new);
+            if (peer_conn) {
+                udp_conn_to_client_[peer_conn.get()] = assoc->client_conn.get();
             }
         }
     }
@@ -723,7 +724,7 @@ namespace yuan::net::shadowsocks
                         session.remote_connection()->write_and_flush(first_payload);
                     }
 
-                    auto *loop = ctx.runtime_view().event_loop();
+                    auto loop = ctx.runtime_view().event_loop();
                     if (!loop) {
                         running = false;
                         break;

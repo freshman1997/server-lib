@@ -29,19 +29,18 @@ namespace yuan::server
         return server_->init(port_);
     }
 
-    void SmbService::set_runtime_context(const yuan::app::RuntimeContext & context)
+    void SmbService::on_attach(const yuan::app::RuntimeContext & context)
     {
-        host_.set_runtime_context(context);
-        shared_runtime_ = context.shared_runtime;
+        host_.on_attach(context);
+        shared_runtime_ = context.services.shared_runtime;
     }
 
-    void SmbService::start()
+    bool SmbService::start()
     {
         if (shared_runtime_) {
-            host_.start_inline([this]() { server_->serve(); });
-            return;
+            return host_.start_inline([this]() { server_->serve(); });
         }
-        host_.start([this]() { server_->serve(); });
+        return host_.start([this]() { server_->serve(); });
     }
 
     bool SmbService::stop()

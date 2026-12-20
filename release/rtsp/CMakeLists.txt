@@ -8,7 +8,7 @@ add_executable(release_rtsp_server
     rtsp_server_main.cpp
 )
 target_compile_features(release_rtsp_server PUBLIC cxx_std_20)
-target_link_libraries(release_rtsp_server PUBLIC Core RtspProto)
+target_link_libraries(release_rtsp_server PUBLIC CoreRuntime RtspProto)
 target_include_directories(release_rtsp_server PUBLIC
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/protocol/rtsp/include"

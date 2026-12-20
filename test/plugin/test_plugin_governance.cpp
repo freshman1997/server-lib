@@ -1,5 +1,5 @@
-#include "bootstrap.h"
-#include "eventbus/event_bus.h"
+#include "app/bootstrap.h"
+#include "base/eventbus/event_bus.h"
 #include "plugin_resource_guard.h"
 #include "plugin_permission_guard.h"
 #include "plugin_protocol_service_adapter.h"
@@ -50,7 +50,7 @@ using socket_t = int;
 constexpr socket_t kInvalidSocket = -1;
 #endif
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "nlohmann/json.hpp"
 
 #include <any>
@@ -1269,18 +1269,18 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-lifecycle-event-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.worker_index = 3;
-        context.shared_runtime = &runtime;
-        context.active_service_name = "proto.lifecycle.service";
-        context.service_instance_index = 0;
-        context.service_instance_count = 1;
+        context.config.app_name = "protocol-service-lifecycle-event-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_index = 3;
+        context.services.shared_runtime = &runtime;
+        context.service.service_name = "proto.lifecycle.service";
+        context.service.instance_index = 0;
+        context.service.instance_count = 1;
         auto event_bus = std::make_shared<yuan::eventbus::EventBus>();
-        context.event_bus = event_bus;
+        context.services.event_bus = event_bus;
 
         std::mutex event_mutex;
         std::vector<yuan::plugin::PluginProtocolServiceEvent> started_events;
@@ -1325,7 +1325,7 @@ namespace
             service.port = good_port;
 
             yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), service);
-            adapter.set_runtime_context(context);
+            adapter.on_attach(context);
             require(adapter.init(), "protocol lifecycle started/stopped adapter should initialize");
             adapter.start();
             require(adapter.started(), "protocol lifecycle started/stopped adapter should start");
@@ -1355,7 +1355,7 @@ namespace
             service.port = bad_port;
 
             yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), service);
-            adapter.set_runtime_context(context);
+            adapter.on_attach(context);
             require(adapter.init(), "protocol lifecycle bind-failed adapter should initialize");
             adapter.start();
             require(!adapter.started(), "protocol lifecycle bind-failed adapter should not start");
@@ -1463,19 +1463,19 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-connection-event-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.worker_index = 5;
-        context.shared_runtime = &runtime;
-        context.active_service_name = "proto.connection.events";
-        context.service_instance_index = 2;
-        context.service_instance_count = 1;
+        context.config.app_name = "protocol-connection-event-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_index = 5;
+        context.services.shared_runtime = &runtime;
+        context.service.service_name = "proto.connection.events";
+        context.service.instance_index = 2;
+        context.service.instance_count = 1;
 
         auto event_bus = std::make_shared<yuan::eventbus::EventBus>();
-        context.event_bus = event_bus;
+        context.services.event_bus = event_bus;
 
         std::mutex event_mutex;
         std::vector<yuan::plugin::PluginProtocolConnectionEvent> accepted;
@@ -1532,7 +1532,7 @@ namespace
             protocol_service.handler = "line_echo.on_connection";
 
             yuan::app::PluginProtocolServiceAdapter adapter(plugin_examples_dir.string(), protocol_service);
-            adapter.set_runtime_context(context);
+            adapter.on_attach(context);
             require(adapter.init(), "protocol connection event normal adapter should initialize");
             adapter.start();
             require(adapter.started(), "protocol connection event normal adapter should start");
@@ -1559,7 +1559,7 @@ namespace
             protocol_service.handler = "line_echo.throw_on_data";
 
             yuan::app::PluginProtocolServiceAdapter adapter(plugin_examples_dir.string(), protocol_service);
-            adapter.set_runtime_context(context);
+            adapter.on_attach(context);
             require(adapter.init(), "protocol connection event fault adapter should initialize");
             adapter.start();
             require(adapter.started(), "protocol connection event fault adapter should start");
@@ -1621,7 +1621,7 @@ namespace
             protocol_service.max_frame_bytes = 1;
 
             yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), protocol_service);
-            adapter.set_runtime_context(context);
+            adapter.on_attach(context);
             require(adapter.init(), "protocol connection event udp adapter should initialize");
             adapter.start();
             require(adapter.started(), "protocol connection event udp adapter should start");
@@ -2408,10 +2408,6 @@ namespace
                 "plugin protocol descriptor should be namespaced by plugin id");
         require(descriptor->type_name == "plugin.protocol.custom",
                 "plugin protocol descriptor should carry plugin protocol type");
-        require(descriptor->contract_id == "plugin.echo",
-                "plugin protocol descriptor should carry contract id");
-        require(descriptor->contract_version == 2,
-                "plugin protocol descriptor should carry contract version");
         require(descriptor->placement.mode == yuan::app::PlacementMode::sharded &&
                     descriptor->placement.instances == 2,
                 "plugin protocol descriptor should preserve requested placement");
@@ -2495,11 +2491,11 @@ namespace
         });
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-worker-local-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 2;
-        context.runtime_workers.worker_count = 2;
-        context.event_bus = event_bus;
+        context.config.app_name = "protocol-service-worker-local-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 2;
+        context.worker.worker_count = 2;
+        context.services.event_bus = event_bus;
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -2604,11 +2600,11 @@ namespace
         require(protocol_services.size() == 1, "echo protocol service should be discoverable");
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-echo-listener-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 1;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-echo-listener-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -2700,11 +2696,11 @@ namespace
                              });
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-reuse-port-identity-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 2;
-        context.runtime_workers.worker_count = 2;
-        context.event_bus = event_bus;
+        context.config.app_name = "protocol-service-reuse-port-identity-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 2;
+        context.worker.worker_count = 2;
+        context.services.event_bus = event_bus;
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -2858,11 +2854,11 @@ namespace
         require(protocol_services.size() == 1, "lua custom protocol service should be discoverable");
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-lua-custom-listener-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 1;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-lua-custom-listener-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -2943,20 +2939,20 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-lua-handler-return-false-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.shared_runtime = &runtime;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-lua-handler-return-false-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         std::thread loop_thread([&runtime]() {
             runtime.run();
         });
 
         yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), protocol_services[0]);
-        adapter.set_runtime_context(context);
+        adapter.on_attach(context);
         require(adapter.init(), "lua return-false adapter should initialize");
         adapter.start();
         require(adapter.started(), "lua return-false adapter should start listener");
@@ -3047,20 +3043,20 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-lua-handler-error-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.shared_runtime = &runtime;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-lua-handler-error-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         std::thread loop_thread([&runtime]() {
             runtime.run();
         });
 
         yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), protocol_services[0]);
-        adapter.set_runtime_context(context);
+        adapter.on_attach(context);
         require(adapter.init(), "lua handler-error adapter should initialize");
         adapter.start();
         require(adapter.started(), "lua handler-error adapter should start listener");
@@ -3155,11 +3151,11 @@ namespace
         require(protocol_services.size() == 1, "lua idle-timeout protocol service should be discoverable");
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-lua-idle-timeout-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 1;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-lua-idle-timeout-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -3219,11 +3215,11 @@ namespace
         protocol_service.port = port;
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-cpp-line-echo-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 1;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-cpp-line-echo-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -3270,11 +3266,11 @@ namespace
         protocol_service.port = port;
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-lua-example-line-echo-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 1;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-lua-example-line-echo-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -3321,11 +3317,11 @@ namespace
         protocol_service.port = port;
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-ts-example-line-echo-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 1;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-ts-example-line-echo-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -3391,11 +3387,11 @@ namespace
         });
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-fault-event-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 1;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = event_bus;
+        context.config.app_name = "protocol-service-fault-event-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.event_bus = event_bus;
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -3460,11 +3456,18 @@ namespace
         protocol_service.port = port;
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-close-connection-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 1;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-close-connection-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        std::vector<std::string> shutdown_events;
+        context.services.event_bus->subscribe(
+            yuan::plugin::events::plugin_protocol_connection_closed,
+            [&](const yuan::eventbus::Event &) { shutdown_events.push_back("connection closed"); });
+        context.services.event_bus->subscribe(
+            yuan::plugin::events::plugin_unloading,
+            [&](const yuan::eventbus::Event &) { shutdown_events.push_back("plugin unloading"); });
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -3482,11 +3485,17 @@ namespace
 
         const socket_t client = connect_tcp_socket(port);
         require(client != kInvalidSocket, "shutdown test client should connect to the protocol listener");
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const std::string line = "shutdown test\n";
+        require(tcp_send(client, line), "shutdown test client should send a line");
+        std::string echo;
+        require(tcp_receive_exact(client, line.size(), std::chrono::seconds(2), echo) && echo == line,
+                "the native handler should be active before shutdown");
 
         bootstrap.shutdown();
         require(wait_for_socket_close(client, std::chrono::seconds(2)),
                 "plugin protocol shutdown should close active connections");
+        require(shutdown_events == std::vector<std::string>{ "connection closed", "plugin unloading" },
+                "the native stream handler should finish before the plugin starts unloading");
 
         close_socket(client);
     }
@@ -3512,16 +3521,16 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-resource-guard-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.shared_runtime = &runtime;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-resource-guard-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::PluginProtocolServiceAdapter adapter(plugin_examples_dir.string(), protocol_service);
-        adapter.set_runtime_context(context);
+        adapter.on_attach(context);
         require(adapter.init(), "protocol service adapter should initialize for resource tracking test");
 
         std::thread loop_thread([&runtime]() {
@@ -3593,11 +3602,11 @@ namespace
         protocol_service.idle_timeout_ms = 200;
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-idle-timeout-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 1;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-idle-timeout-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -3650,11 +3659,11 @@ namespace
         protocol_service.max_frame_bytes = 4096;
 
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-length-prefixed-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 1;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-length-prefixed-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::Application app(context);
         yuan::app::ServicePlacement placement;
@@ -3742,13 +3751,13 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-runtime-stats-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.shared_runtime = &runtime;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-runtime-stats-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         std::thread loop_thread([&runtime]() {
             runtime.run();
@@ -3763,7 +3772,7 @@ namespace
             require(protocol_service.port != 0, "handler-error stats test should reserve a TCP port");
 
             yuan::app::PluginProtocolServiceAdapter adapter(plugin_examples_dir.string(), protocol_service);
-            adapter.set_runtime_context(context);
+            adapter.on_attach(context);
             require(adapter.init(), "handler-error stats adapter should initialize");
             adapter.start();
             require(adapter.started(), "handler-error stats adapter should start");
@@ -3817,7 +3826,7 @@ namespace
             require(protocol_service.port != 0, "framing-error stats test should reserve a TCP port");
 
             yuan::app::PluginProtocolServiceAdapter adapter(plugin_examples_dir.string(), protocol_service);
-            adapter.set_runtime_context(context);
+            adapter.on_attach(context);
             require(adapter.init(), "framing-error stats adapter should initialize");
             adapter.start();
             require(adapter.started(), "framing-error stats adapter should start");
@@ -3909,20 +3918,20 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-backpressure-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.shared_runtime = &runtime;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-backpressure-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         std::thread loop_thread([&runtime]() {
             runtime.run();
         });
 
         yuan::app::PluginProtocolServiceAdapter adapter(plugin_examples_dir.string(), protocol_service);
-        adapter.set_runtime_context(context);
+        adapter.on_attach(context);
         require(adapter.init(), "backpressure adapter should initialize");
         adapter.start();
         require(adapter.started(), "backpressure adapter should start listener");
@@ -3987,14 +3996,14 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-health-snapshot-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.worker_index = 7;
-        context.shared_runtime = &runtime;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-health-snapshot-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_index = 7;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         std::thread loop_thread([&runtime]() {
             runtime.run();
@@ -4009,7 +4018,7 @@ namespace
             require(protocol_service.port != 0, "health snapshot connection-limit test should reserve a TCP port");
 
             yuan::app::PluginProtocolServiceAdapter adapter(plugin_examples_dir.string(), protocol_service);
-            adapter.set_runtime_context(context);
+            adapter.on_attach(context);
             require(adapter.init(), "health snapshot connection-limit adapter should initialize");
             adapter.start();
             require(adapter.started(), "health snapshot connection-limit adapter should start");
@@ -4062,7 +4071,7 @@ namespace
             require(protocol_service.port != 0, "health snapshot fault-count test should reserve a TCP port");
 
             yuan::app::PluginProtocolServiceAdapter adapter(plugin_examples_dir.string(), protocol_service);
-            adapter.set_runtime_context(context);
+            adapter.on_attach(context);
             require(adapter.init(), "health snapshot fault-count adapter should initialize");
             adapter.start();
             require(adapter.started(), "health snapshot fault-count adapter should start");
@@ -4165,17 +4174,17 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext runtime_context;
-        runtime_context.app_name = "protocol-service-negative-path-test";
-        runtime_context.run_mode = yuan::app::RunMode::single_thread;
-        runtime_context.worker_threads = 1;
-        runtime_context.runtime_worker_count = 1;
-        runtime_context.runtime_workers.worker_count = 1;
-        runtime_context.shared_runtime = &runtime;
-        runtime_context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        runtime_context.config.app_name = "protocol-service-negative-path-test";
+        runtime_context.config.run_mode = yuan::app::RunMode::single_thread;
+        runtime_context.config.worker_count = 1;
+        runtime_context.worker.worker_count = 1;
+        runtime_context.worker.worker_count = 1;
+        runtime_context.services.shared_runtime = &runtime;
+        runtime_context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         std::mutex event_mutex;
         std::vector<yuan::plugin::PluginProtocolServiceEvent> bind_failed_events;
-        runtime_context.event_bus->subscribe(
+        runtime_context.services.event_bus->subscribe(
             yuan::plugin::events::plugin_protocol_service_bind_failed,
             [&](const yuan::eventbus::Event &event) {
                 const auto *payload = std::any_cast<yuan::plugin::PluginProtocolServiceEvent>(&event.payload);
@@ -4194,7 +4203,7 @@ namespace
         require(udp_bad_framing_services.size() == 1, "udp bad-framing service should still be discoverable");
         {
             yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), udp_bad_framing_services[0]);
-            adapter.set_runtime_context(runtime_context);
+            adapter.on_attach(runtime_context);
             require(adapter.init(), "udp bad-framing adapter should initialize plugin runtime");
             adapter.start();
             require(!adapter.started(), "unsupported udp framing should not start listener");
@@ -4205,7 +4214,7 @@ namespace
         require(missing_handler_services.size() == 1, "missing handler service should still be discoverable");
         {
             yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), missing_handler_services[0]);
-            adapter.set_runtime_context(runtime_context);
+            adapter.on_attach(runtime_context);
             require(adapter.init(), "missing handler adapter should initialize plugin runtime");
             adapter.start();
             require(!adapter.started(), "unregistered handler should not start listener");
@@ -4216,7 +4225,7 @@ namespace
         require(udp_missing_handler_services.size() == 1, "udp missing-handler service should still be discoverable");
         {
             yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), udp_missing_handler_services[0]);
-            adapter.set_runtime_context(runtime_context);
+            adapter.on_attach(runtime_context);
             require(adapter.init(), "udp missing-handler adapter should initialize plugin runtime");
             adapter.start();
             require(!adapter.started(), "unregistered udp datagram handler should not start listener");
@@ -4228,8 +4237,8 @@ namespace
         {
             yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), no_runtime_services[0]);
             auto no_runtime_context = runtime_context;
-            no_runtime_context.shared_runtime = nullptr;
-            adapter.set_runtime_context(no_runtime_context);
+            no_runtime_context.services.shared_runtime = nullptr;
+            adapter.on_attach(no_runtime_context);
             require(adapter.init(), "runtime-missing adapter should initialize plugin runtime");
             adapter.start();
             require(!adapter.started(), "missing worker runtime should not start listener");
@@ -4305,20 +4314,20 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-udp-echo-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.shared_runtime = &runtime;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-udp-echo-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         std::thread loop_thread([&runtime]() {
             runtime.run();
         });
 
         yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), protocol_services[0]);
-        adapter.set_runtime_context(context);
+        adapter.on_attach(context);
         require(adapter.init(), "udp echo adapter should initialize");
         adapter.start();
         require(adapter.started(), "udp echo adapter should start listener");
@@ -4396,20 +4405,20 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-lua-custom-udp-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.shared_runtime = &runtime;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-lua-custom-udp-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         std::thread loop_thread([&runtime]() {
             runtime.run();
         });
 
         yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), protocol_services[0]);
-        adapter.set_runtime_context(context);
+        adapter.on_attach(context);
         require(adapter.init(), "lua custom udp adapter should initialize");
         adapter.start();
         require(adapter.started(), "lua custom udp adapter should start listener");
@@ -4417,7 +4426,10 @@ namespace
         require(udp_send_and_expect_echo(port, "lua-custom-udp-echo", std::chrono::seconds(2)),
                 "lua custom udp protocol listener should echo datagrams");
 
-        adapter.stop();
+        require(adapter.stop(), "lua custom udp adapter should stop");
+        const auto stats = adapter.runtime_stats();
+        require(stats.active_connection_count == 0 && stats.closed_connection_count == 1,
+                "stopping the udp adapter should drain its active peer before returning");
         runtime.dispatch([&runtime]() {
             runtime.stop();
         });
@@ -4487,20 +4499,20 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-ts-custom-udp-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.shared_runtime = &runtime;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-ts-custom-udp-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         std::thread loop_thread([&runtime]() {
             runtime.run();
         });
 
         yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), protocol_services[0]);
-        adapter.set_runtime_context(context);
+        adapter.on_attach(context);
         require(adapter.init(), "ts custom udp adapter should initialize");
         adapter.start();
         require(adapter.started(), "ts custom udp adapter should start listener");
@@ -4573,20 +4585,20 @@ namespace
 
         yuan::net::NetworkRuntime runtime;
         yuan::app::RuntimeContext context;
-        context.app_name = "protocol-service-udp-idle-cleanup-test";
-        context.run_mode = yuan::app::RunMode::single_thread;
-        context.worker_threads = 1;
-        context.runtime_worker_count = 1;
-        context.runtime_workers.worker_count = 1;
-        context.shared_runtime = &runtime;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "protocol-service-udp-idle-cleanup-test";
+        context.config.run_mode = yuan::app::RunMode::single_thread;
+        context.config.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.worker.worker_count = 1;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         std::thread loop_thread([&runtime]() {
             runtime.run();
         });
 
         yuan::app::PluginProtocolServiceAdapter adapter(temp_root.string(), protocol_services[0]);
-        adapter.set_runtime_context(context);
+        adapter.on_attach(context);
         require(adapter.init(), "udp idle cleanup adapter should initialize");
         adapter.start();
         require(adapter.started(), "udp idle cleanup adapter should start listener");
@@ -5160,7 +5172,8 @@ namespace
 
     void test_load_all_rejects_missing_dependencies()
     {
-        auto plugin_manager = yuan::plugin::PluginManager::get_instance();
+        yuan::plugin::PluginManager plugin_manager_instance;
+        auto *plugin_manager = &plugin_manager_instance;
         plugin_manager->release_all();
 
         const std::string language = "governance-test-script";

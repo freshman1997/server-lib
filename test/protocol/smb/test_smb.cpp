@@ -1,5 +1,5 @@
 #include "smb.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "net/socket/inet_address.h"
 
 #include <cstdint>

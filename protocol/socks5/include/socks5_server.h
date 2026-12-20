@@ -5,7 +5,7 @@
 #include "socks5_handler.h"
 #include "socks5_session.h"
 #include "socks5_protocol.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "coroutine/runtime_view.h"
 #include "net/socket/inet_address.h"
 #include "coroutine/task.h"
@@ -90,7 +90,7 @@ namespace yuan::net::socks5
         void serve();
         void stop();
 
-        NetworkRuntime *runtime() const noexcept
+        NonOwningPtr<NetworkRuntime> runtime() const noexcept
         {
             return listener_.runtime();
         }

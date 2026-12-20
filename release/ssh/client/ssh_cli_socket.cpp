@@ -1,9 +1,8 @@
 #include "ssh_cli_socket.h"
 
-#include "net/channel/channel.h"
 #include "net/poller/poll_poller.h"
 #include "net/poller/poller.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 #include "ssh_cli_terminal.h"
 
 #include <array>
@@ -105,12 +104,10 @@ namespace yuan::release_ssh::client
         if (!poller || !poller->init()) {
             return false;
         }
-        yuan::net::Channel ch(static_cast<int>(fd));
-        ch.enable_read();
-        poller->update_channel(&ch);
+        poller->update(static_cast<int>(fd), yuan::net::IoEvent::read, 1);
         std::vector<yuan::net::PollEvent> events;
         poller->poll(0, events);
-        poller->remove_channel(&ch);
+        poller->remove(static_cast<int>(fd));
         return !events.empty();
     }
 
@@ -392,26 +389,24 @@ namespace yuan::release_ssh::client
         if (fd == kInvalidSocket || !poller->init()) {
             return ready;
         }
-        yuan::net::Channel sock_ch(static_cast<int>(fd));
-        sock_ch.enable_read();
-        poller->update_channel(&sock_ch);
+        poller->update(static_cast<int>(fd), yuan::net::IoEvent::read, 1);
 #ifdef _WIN32
         ready.stdin_ready = watch_stdin && stdin_has_data_nonblocking();
         std::vector<yuan::net::PollEvent> events;
         poller->poll(0, events);
         if (!events.empty()) {
             ready.socket_ready = true;
-            poller->remove_channel(&sock_ch);
+            poller->remove(static_cast<int>(fd));
             return ready;
         }
         if (ready.stdin_ready || timeout_ms <= 0) {
-            poller->remove_channel(&sock_ch);
+            poller->remove(static_cast<int>(fd));
             return ready;
         }
         if (!watch_stdin) {
             poller->poll(static_cast<uint32_t>(timeout_ms), events);
             ready.socket_ready = !events.empty();
-            poller->remove_channel(&sock_ch);
+            poller->remove(static_cast<int>(fd));
             return ready;
         }
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
@@ -430,13 +425,11 @@ namespace yuan::release_ssh::client
                 break;
             }
         }
-        poller->remove_channel(&sock_ch);
+        poller->remove(static_cast<int>(fd));
         return ready;
 #else
-        yuan::net::Channel stdin_ch(STDIN_FILENO);
         if (watch_stdin) {
-            stdin_ch.enable_read();
-            poller->update_channel(&stdin_ch);
+            poller->update(STDIN_FILENO, yuan::net::IoEvent::read, 2);
         }
         std::vector<yuan::net::PollEvent> events;
         poller->poll(timeout_ms > 0 ? static_cast<uint32_t>(timeout_ms) : 0U, events);
@@ -448,9 +441,9 @@ namespace yuan::release_ssh::client
             }
         }
         if (watch_stdin) {
-            poller->remove_channel(&stdin_ch);
+            poller->remove(STDIN_FILENO);
         }
-        poller->remove_channel(&sock_ch);
+        poller->remove(static_cast<int>(fd));
         return ready;
 #endif
     }

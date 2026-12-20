@@ -1,7 +1,8 @@
 #include "coroutine/completion_event.h"
-#include "coroutine/runtime.h"
-#include "coroutine/sync_wait.h"
+#include "coroutine/runtime_view.h"
+#include "coroutine/io_awaitable.h"
 #include "coroutine/task.h"
+#include "coroutine_test_helper.h"
 #include "event/event_loop.h"
 #include "net/poller/select_poller.h"
 #include "timer/wheel_timer_manager.h"
@@ -144,12 +145,12 @@ int test_detached_task_exception_sink()
     return 0;
 }
 
-int test_sync_wait_error_result()
+int test_task_exception_propagation()
 {
-    auto value = yuan::coroutine::sync_wait(yuan::coroutine::RuntimeView{}, throws_value());
-    auto void_result = yuan::coroutine::sync_wait(yuan::coroutine::RuntimeView{}, throws_void());
+    auto value = yuan::test::run_task(yuan::coroutine::RuntimeView{}, throws_value());
+    auto void_result = yuan::test::run_task(yuan::coroutine::RuntimeView{}, throws_void());
     if (!value.error || !void_result.error || value || void_result) {
-        std::cerr << "sync_wait should report coroutine exceptions as results\n";
+        std::cerr << "task should report coroutine exceptions as results\n";
         return 120;
     }
     return 0;
@@ -164,7 +165,7 @@ int main()
     yuan::net::EventLoop loop(&poller, &timer_manager);
     yuan::coroutine::RuntimeView runtime(&loop, &timer_manager);
 
-    const auto result = yuan::coroutine::sync_wait(runtime, run_runtime_smoke(runtime));
+    const auto result = yuan::test::run_task(runtime, run_runtime_smoke(runtime));
     if (!result) {
         std::cerr << "coroutine runtime smoke task failed\n";
         return 1;
@@ -179,7 +180,7 @@ int main()
         return task_api_result;
     }
 
-    if (const int error_result = test_sync_wait_error_result(); error_result != 0) {
+    if (const int error_result = test_task_exception_propagation(); error_result != 0) {
         return error_result;
     }
 

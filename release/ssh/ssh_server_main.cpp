@@ -158,7 +158,7 @@ int main(int argc, char **argv)
     ssh_server->serve();
     print_startup_summary(config, config_path);
 
-    const auto shutdown_check = runtime.schedule_periodic_forever(50, 50, [&runtime]() {
+    const auto shutdown_check = runtime.schedule_periodic(50, 50, [&runtime]() {
         if (!g_running) {
             runtime.stop();
         }

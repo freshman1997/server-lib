@@ -1,6 +1,6 @@
 #include "rtcp_packet.h"
 
-#include "endian/endian.hpp"
+#include "base/endian.h"
 
 #include <cstddef>
 #include <stdint.h>

@@ -948,6 +948,9 @@ namespace
                 yuan::buffer::ByteBuffer reply;
                 reply.append("drain", 5);
                 connection->write_and_flush(reply);
+                // With one IOCP worker the first completion cannot run until
+                // this callback returns. The second write must drain too.
+                connection->write_raw_and_flush("-tail");
                 connection->close();
             }
         };
@@ -976,13 +979,13 @@ namespace
         }
 
         std::array<char, 16> reply{};
-        if (!require(::recv(static_cast<SOCKET>(client), reply.data(), 5, 0) == 5,
+        if (!require(::recv(static_cast<SOCKET>(client), reply.data(), 10, MSG_WAITALL) == 10,
                      "tcp engine close should drain output before closing")) {
             yuan::net::socket::close_fd(client);
             engine.stop();
             return false;
         }
-        const bool ok = std::memcmp(reply.data(), "drain", 5) == 0;
+        const bool ok = std::memcmp(reply.data(), "drain-tail", 10) == 0;
         yuan::net::socket::close_fd(client);
         engine.stop();
         return require(ok, "tcp engine close-drain reply should round-trip");

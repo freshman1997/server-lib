@@ -1,5 +1,5 @@
-#include "application.h"
-#include "bootstrap.h"
+#include "app/application.h"
+#include "app/bootstrap.h"
 #include "nas/nas_service.h"
 
 #include <algorithm>
@@ -125,18 +125,14 @@ int main(int argc, char **argv)
     }
 
     yuan::app::RuntimeContext context;
-    context.app_name = "release-nas";
-    context.run_mode = worker_threads > 1 ? yuan::app::RunMode::multi_thread
-                                          : yuan::app::RunMode::single_thread;
-    context.worker_threads = worker_threads;
+    context.config.app_name = "release-nas";
+    context.config.run_mode = worker_threads > 1 ? yuan::app::RunMode::multi_thread
+                                                 : yuan::app::RunMode::single_thread;
+    context.config.worker_count = worker_threads;
 
     yuan::app::Application application(context);
     auto service = std::make_shared<yuan::server::NasService>(std::move(*loaded));
-    if (!application.add_typed_service<yuan::server::NasService>(
-            "nas",
-            service,
-            "server.nas",
-            1)) {
+    if (!application.add_service("nas", service)) {
         std::cerr << "failed to register nas service\n";
         return 1;
     }

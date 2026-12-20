@@ -1,0 +1,121 @@
+#include "base/thread/thread_pool.h"
+
+namespace yuan::thread
+{
+    ThreadPool::ThreadPool()
+        : ThreadPool(ThreadPoolConfig{})
+    {
+    }
+
+    ThreadPool::ThreadPool(const int thread_num)
+        : ThreadPool(ThreadPoolConfig{ thread_num > 0 ? thread_num : 1, 0, RejectPolicy::abort })
+    {
+    }
+
+    ThreadPool::ThreadPool(ThreadPoolConfig config)
+        : thread_count_(config.thread_count > 0 ? config.thread_count : 1),
+          max_queue_size_(config.max_queue_size),
+          reject_policy_(config.reject_policy)
+    {
+        running_.store(false, std::memory_order_relaxed);
+        active_count_.store(0, std::memory_order_relaxed);
+    }
+
+    ThreadPool::~ThreadPool()
+    {
+        stop();
+    }
+
+    void ThreadPool::start()
+    {
+        bool expected = false;
+        if (!running_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+            return;
+        }
+
+        for (int i = 0; i < thread_count_; ++i) {
+            threads_.emplace_back([this] { worker_loop(); });
+        }
+    }
+
+    void ThreadPool::stop()
+    {
+        bool expected = true;
+        if (!running_.compare_exchange_strong(expected, false, std::memory_order_acq_rel)) {
+            return;
+        }
+
+        std::deque<std::function<void(bool)>> cancelled;
+        {
+            std::unique_lock lock(mut_);
+            cancelled.swap(tasks_);
+        }
+        for (auto &task : cancelled) {
+            task(true);
+        }
+        done_.notify_all();
+        cond_.notify_all();
+
+        for (auto &t : threads_) {
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+        threads_.clear();
+    }
+
+    void ThreadPool::shutdown()
+    {
+        bool expected = true;
+        if (!running_.compare_exchange_strong(expected, false, std::memory_order_acq_rel)) {
+            return;
+        }
+
+        cond_.notify_all();
+
+        for (auto &t : threads_) {
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+        threads_.clear();
+    }
+
+    void ThreadPool::wait_all()
+    {
+        std::unique_lock lock(mut_);
+        done_.wait(lock, [this] {
+            return tasks_.empty() && active_count_.load(std::memory_order_acquire) == 0;
+        });
+    }
+
+    void ThreadPool::worker_loop()
+    {
+        while (true) {
+            std::function<void(bool)> task;
+            {
+                std::unique_lock lock(mut_);
+                cond_.wait(lock, [this] {
+                    return !tasks_.empty() || !running_.load(std::memory_order_acquire);
+                });
+
+                if (!tasks_.empty()) {
+                    task = std::move(tasks_.front());
+                    tasks_.pop_front();
+                } else if (!running_.load(std::memory_order_acquire)) {
+                    break;
+                }
+            }
+
+            if (task) {
+                active_count_.fetch_add(1, std::memory_order_relaxed);
+                try {
+                    task(false);
+                } catch (...) {
+                }
+                active_count_.fetch_sub(1, std::memory_order_relaxed);
+                done_.notify_all();
+            }
+        }
+    }
+} // namespace yuan::thread

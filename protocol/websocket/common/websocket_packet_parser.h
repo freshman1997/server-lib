@@ -1,6 +1,6 @@
 #ifndef __NET_WEBSOCKET_COMMON_PACKET_PARSER_H__
 #define __NET_WEBSOCKET_COMMON_PACKET_PARSER_H__
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "websocket_protocol.h"
 
 namespace yuan::net::websocket

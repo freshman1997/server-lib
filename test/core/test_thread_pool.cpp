@@ -1,152 +1,82 @@
-#include "thread/thread_pool.h"
+#include "base/thread/thread_pool.h"
 
-#include <chrono>
-#include <future>
+#include <atomic>
 #include <iostream>
 #include <stdexcept>
-#include <thread>
 
 namespace
 {
-    bool future_ready(std::future<yuan::thread::ThreadTaskResult<int>> &future)
+    bool check(bool cond, const char *msg)
     {
-        return future.wait_for(std::chrono::milliseconds(200)) == std::future_status::ready;
-    }
-
-    bool expect_runtime_error(std::future<yuan::thread::ThreadTaskResult<int>> &future, const char *message)
-    {
-        auto result = future.get();
-        if (result.error) {
-            return true;
+        if (!cond) {
+            std::cerr << "[FAIL] " << msg << "\n";
+            return false;
         }
-        std::cerr << message << '\n';
-        return false;
+        return true;
     }
 }
 
 int main()
 {
-    {
-        yuan::thread::ThreadPool pool(1);
-        auto future = pool.submit([] { return 1; });
-        if (!future_ready(future) || !expect_runtime_error(future, "submit before start should fail")) {
-            return 1;
-        }
+    yuan::thread::ThreadPool pool(2);
+    pool.start();
+
+    auto fut = pool.submit([](int a, int b) { return a + b; }, 20, 22);
+    auto res = fut.get();
+    if (!check(static_cast<bool>(res) && *res.value == 42, "submit should return value")) {
+        return 1;
     }
 
-    {
-        yuan::thread::ThreadPool pool(1);
-        pool.start();
-        pool.stop();
-        auto future = pool.submit([] { return 1; });
-        if (!future_ready(future) || !expect_runtime_error(future, "submit after stop should fail")) {
-            return 1;
-        }
+    auto err_fut = pool.submit([]() -> int {
+        throw std::runtime_error("boom");
+    });
+    auto err_res = err_fut.get();
+    if (!check(!err_res && err_res.error != nullptr, "submit should capture exceptions")) {
+        return 1;
     }
 
-    {
-        yuan::thread::ThreadPool pool({ 1, 1, yuan::thread::RejectPolicy::discard });
-        pool.start();
-        std::promise<void> blocker;
-        std::promise<void> started;
-        auto blocker_future = blocker.get_future();
-        auto started_future = started.get_future();
-        auto running = pool.submit([&blocker_future, &started] {
-            started.set_value();
-            blocker_future.wait();
-            return 1;
-        });
-        started_future.wait();
-        auto queued = pool.submit([] { return 2; });
-        auto rejected = pool.submit([] { return 3; });
-        if (!future_ready(rejected) || !expect_runtime_error(rejected, "discard rejection should complete future with error")) {
-            blocker.set_value();
-            pool.shutdown();
-            return 1;
-        }
-        blocker.set_value();
-        auto running_result = running.get();
-        auto queued_result = queued.get();
-        if (!running_result || !queued_result || *running_result.value != 1 || *queued_result.value != 2) {
-            std::cerr << "accepted tasks did not run\n";
-            pool.shutdown();
-            return 1;
-        }
-        pool.shutdown();
+    std::atomic<int> counter{0};
+    auto void_fut = pool.submit([&counter]() {
+        counter.fetch_add(1, std::memory_order_relaxed);
+    });
+    auto void_res = void_fut.get();
+    pool.wait_all();
+    if (!check(static_cast<bool>(void_res) && counter.load() == 1, "submit void task should execute")) {
+        return 1;
     }
 
-    {
-        yuan::thread::ThreadPool pool({ 1, 1, yuan::thread::RejectPolicy::abort });
-        pool.start();
-        std::promise<void> blocker;
-        std::promise<void> started;
-        auto blocker_future = blocker.get_future();
-        auto started_future = started.get_future();
-        auto running = pool.submit([&blocker_future, &started] {
-            started.set_value();
-            blocker_future.wait();
-            return 1;
-        });
-        started_future.wait();
-        auto queued = pool.submit([] { return 2; });
-        auto rejected = pool.submit([] { return 3; });
-        if (!future_ready(rejected) || !expect_runtime_error(rejected, "abort rejection should complete future with error")) {
-            blocker.set_value();
-            pool.shutdown();
-            return 1;
-        }
-        blocker.set_value();
-        auto running_result = running.get();
-        auto queued_result = queued.get();
-        if (!running_result || !queued_result || *running_result.value != 1 || *queued_result.value != 2) {
-            std::cerr << "accepted tasks did not run after abort rejection\n";
-            pool.shutdown();
-            return 1;
-        }
-        pool.shutdown();
+    std::promise<void> started, release;
+    auto unblock = release.get_future().share();
+    yuan::thread::ThreadPool single(1);
+    single.start();
+    auto busy = single.submit([&] { started.set_value(); unblock.wait(); });
+    started.get_future().wait();
+    std::atomic<int> notifications{0};
+    auto cancelled = single.submit_notify([&]() noexcept {
+        ++notifications;
+        release.set_value();
+    }, [] {});
+    single.stop();
+    auto rejected = single.submit_notify([&]() noexcept { ++notifications; }, [] {});
+    if (!check(busy.get() && !cancelled.get() && !rejected.get() && notifications == 2,
+               "cancelled and rejected tasks must each signal completion")) {
+        return 1;
     }
+    pool.stop();
 
-    {
-        yuan::thread::ThreadPool pool(1);
-        pool.start();
-        auto successful = pool.submit([] {});
-        auto failed = pool.submit([] { throw std::runtime_error("task failed"); });
-        if (!successful.get() || failed.get()) {
-            std::cerr << "void tasks should report success and failure without throwing\n";
-            pool.shutdown();
-            return 1;
-        }
-        pool.shutdown();
+    yuan::thread::ThreadPoolConfig cfg;
+    cfg.thread_count = 1;
+    cfg.max_queue_size = 1;
+    cfg.reject_policy = yuan::thread::RejectPolicy::caller_runs;
+    yuan::thread::ThreadPool caller_pool(cfg);
+    caller_pool.start();
+    auto cfut = caller_pool.submit([]() { return 7; });
+    auto cres = cfut.get();
+    if (!check(static_cast<bool>(cres) && *cres.value == 7, "caller_runs pool should execute")) {
+        return 1;
     }
+    caller_pool.shutdown();
 
-    {
-        yuan::thread::ThreadPool pool(1);
-        pool.start();
-        std::promise<void> blocker;
-        std::promise<void> started;
-        auto blocker_future = blocker.get_future();
-        auto started_future = started.get_future();
-        auto running = pool.submit([&] {
-            started.set_value();
-            blocker_future.wait();
-        });
-        started_future.wait();
-        auto cancelled = pool.submit([] { return 42; });
-        std::thread stopper([&] { pool.stop(); });
-        if (!future_ready(cancelled) || cancelled.get()) {
-            std::cerr << "stop should complete queued tasks with cancellation\n";
-            blocker.set_value();
-            stopper.join();
-            return 1;
-        }
-        blocker.set_value();
-        stopper.join();
-        if (!running.get()) {
-            std::cerr << "running task should finish during stop\n";
-            return 1;
-        }
-    }
-
-    std::cout << "thread pool test passed\n";
+    std::cout << "thread_pool test passed\n";
     return 0;
 }

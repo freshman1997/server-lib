@@ -1,6 +1,6 @@
 #include "smb_file_system.h"
 #include "protocol/smb2_codec.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 
 #include <algorithm>
 #include <cctype>

@@ -1,7 +1,7 @@
 #ifndef __NET_SSH_SFTP_SSH_SFTP_CODEC_H__
 #define __NET_SSH_SFTP_SSH_SFTP_CODEC_H__
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include <cstddef>
 #include <cstdint>
 #include <optional>

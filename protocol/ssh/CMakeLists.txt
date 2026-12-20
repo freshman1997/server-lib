@@ -22,7 +22,7 @@ if (NOT YUAN_SSH_ZLIB_AVAILABLE)
 endif()
 
 add_library(SshProto ${SSH_SRC})
-target_link_libraries(SshProto PUBLIC Core)
+target_link_libraries(SshProto PUBLIC CoreRuntime)
 if (UNIX AND NOT APPLE)
     find_library(YUAN_UTIL_LIBRARY util)
     if (YUAN_UTIL_LIBRARY)

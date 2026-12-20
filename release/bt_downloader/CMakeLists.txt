@@ -5,7 +5,7 @@ set(RELEASE_BT_DOWNLOADER_OUTPUT_DIR "${CMAKE_BINARY_DIR}/release/bt_downloader"
 
 add_executable(bt_downloader main.cpp dashboard.cpp)
 target_compile_features(bt_downloader PUBLIC cxx_std_20)
-target_link_libraries(bt_downloader PUBLIC App ServerServiceBitTorrent ServerServiceHttp ServerServiceBitTorrentHttpAdmin HttpProto)
+target_link_libraries(bt_downloader PUBLIC CoreApp ServerServiceBitTorrent ServerServiceHttp ServerServiceBitTorrentHttpAdmin HttpProto CoreRuntime)
 set_target_properties(bt_downloader PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${RELEASE_BT_DOWNLOADER_OUTPUT_DIR}"
 )

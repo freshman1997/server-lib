@@ -4,10 +4,10 @@ project(plugin-examples)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 add_library(HelloWorld SHARED ${CMAKE_CURRENT_SOURCE_DIR}/helloworld/helloworld.cpp)
-target_link_libraries(HelloWorld PRIVATE App PluginCore)
+target_link_libraries(HelloWorld PRIVATE CoreApp PluginCore)
 
 add_library(LineEchoProtocol SHARED ${CMAKE_CURRENT_SOURCE_DIR}/line_echo/line_echo.cpp)
-target_link_libraries(LineEchoProtocol PRIVATE App PluginCore)
+target_link_libraries(LineEchoProtocol PRIVATE CoreApp PluginCore)
 
 set(targets HelloWorld LineEchoProtocol)
 

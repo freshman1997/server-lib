@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 #ifdef IN
 #undef IN

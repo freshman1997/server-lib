@@ -2,7 +2,7 @@
 #define __NET_MQTT_MQTT_PROPERTIES_H__
 
 #include "mqtt_protocol.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include <cstddef>
 #include <cstdint>
 #include <optional>

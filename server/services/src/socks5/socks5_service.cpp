@@ -53,7 +53,7 @@ namespace yuan::server
             }
         }
 
-        auto *runtime = server_->runtime();
+        auto runtime = server_->runtime();
         if (runtime && config_.idle_timeout_ms > 0) {
             snapshot_timer_ = runtime->schedule_periodic(
                 10000, 10000,
@@ -85,19 +85,18 @@ namespace yuan::server
         return true;
     }
 
-    void Socks5Service::set_runtime_context(const yuan::app::RuntimeContext & context)
+    void Socks5Service::on_attach(const yuan::app::RuntimeContext & context)
     {
-        host_.set_runtime_context(context);
-        shared_runtime_ = context.shared_runtime;
+        host_.on_attach(context);
+        shared_runtime_ = context.services.shared_runtime;
     }
 
-    void Socks5Service::start()
+    bool Socks5Service::start()
     {
         if (shared_runtime_) {
-            host_.start_inline([this]() { server_->serve(); });
-            return;
+            return host_.start_inline([this]() { server_->serve(); });
         }
-        host_.start([this]() { server_->serve(); });
+        return host_.start([this]() { server_->serve(); });
     }
 
     bool Socks5Service::stop()

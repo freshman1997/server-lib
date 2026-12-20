@@ -18,16 +18,16 @@ namespace yuan::server
     class SmbService;
     class NasSmbHandler;
 
-    class NasService : public yuan::app::Service, public yuan::app::RuntimeContextAwareService
+    class NasService : public yuan::app::Service
     {
     public:
         explicit NasService(NasServiceConfig config);
         ~NasService() override;
 
         bool init() override;
-        void start() override;
+        bool start() override;
         bool stop() override;
-        void set_runtime_context(const yuan::app::RuntimeContext &context) override;
+        void on_attach(const yuan::app::RuntimeContext &context) override;
         bool reload(NasServiceConfig config);
         bool reload_from_file(const std::filesystem::path &path);
 

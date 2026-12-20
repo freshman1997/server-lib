@@ -1,6 +1,6 @@
 #include "websocket_utils.h"
-#include "base/utils/base64.h"
-#include "base/utils/string_util.h"
+#include "base/encoding/base64.h"
+#include "base/string/string_util.h"
 #include "openssl/sha.h"
 #include <array>
 #include <cstdint>

@@ -18,7 +18,7 @@
 #include "protocol/ssh_message_codec.h"
 #include "transport/ssh_transport.h"
 #include "transport/ssh_version_exchange.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 
 #include <cstdint>
 #include <iostream>

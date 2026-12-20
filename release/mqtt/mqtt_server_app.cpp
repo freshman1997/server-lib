@@ -364,10 +364,10 @@ namespace yuan::release::mqtt
         std::cout << "retained file: " << config.retained_store_file << '\n';
         std::cout << "session file: " << config.session_store_file << '\n';
 
-        auto *runtime = service.server().runtime();
+        auto runtime = service.server().runtime();
         std::promise<void> stop_requested;
         auto stop = stop_requested.get_future();
-        const auto shutdown_check = runtime->schedule_periodic_forever(50, 50, [&stop_requested, notified = false]() mutable {
+        const auto shutdown_check = runtime->schedule_periodic(50, 50, [&stop_requested, notified = false]() mutable {
             if (!notified && g_stop_requested.test(std::memory_order_relaxed)) {
                 notified = true;
                 stop_requested.set_value();
@@ -375,7 +375,7 @@ namespace yuan::release::mqtt
         });
         service.start();
         stop.wait();
-        runtime->event_loop()->run_in_loop_sync([&]() {
+        runtime->run_in_loop_sync([&]() {
             shutdown_check.cancel();
             (void)service.save_policy_store(config.policy_store_file);
             (void)service.save_session_store(config.session_store_file);

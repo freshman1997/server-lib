@@ -1,5 +1,5 @@
-#include "application.h"
-#include "bootstrap.h"
+#include "app/application.h"
+#include "app/bootstrap.h"
 #include "match_service.h"
 
 #include <atomic>
@@ -116,11 +116,11 @@ int main(int argc, char* argv[])
     }
 
     yuan::app::RuntimeContext context;
-    context.app_name = "match-server";
+    context.config.app_name = "match-server";
 
     yuan::app::Application application(context);
     auto service = std::make_shared<match::MatchService>(config_path);
-    if (!application.add_typed_service<match::MatchService>("match", service, "server.match", 1)) {
+    if (!application.add_service("match", service)) {
         std::cerr << "failed to register match service\n";
         return 1;
     }
@@ -135,15 +135,13 @@ int main(int argc, char* argv[])
     std::cout << "process role: " << yuan::app::to_string(bootstrap.process_role())
               << ", supervisor_state=" << yuan::app::to_string(snapshot.state)
               << ", supervisor_reason=" << yuan::app::to_string(snapshot.reason)
-              << ", worker_index=" << application.context().worker_index
-              << ", is_worker_process=" << (application.context().is_worker_process ? "true" : "false")
-              << ", owns_runtime=" << bootstrap.owns_runtime()
+              << ", worker_index=" << application.context().worker.worker_index
+              << ", is_worker_process=" << (application.context().worker.is_worker_process ? "true" : "false")
               << ", running_workers=" << snapshot.running_workers
               << ", recovering_workers=" << snapshot.recovering_workers
               << ", suppressed_workers=" << snapshot.suppressed_workers
               << ", failed_workers=" << snapshot.failed_workers
               << ", total_restarts=" << snapshot.total_restarts
-              << ", shutdown_started=" << (snapshot.shutdown_started ? "true" : "false")
               << '\n';
 
     if (bootstrap.process_role() == yuan::app::ProcessRole::standalone) {

@@ -1,7 +1,7 @@
 #ifndef __YUAN_NET_HTTP_DEFINE_UPLOAD_H__
 #define __YUAN_NET_HTTP_DEFINE_UPLOAD_H__
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 #include <cstdint>
 #include <string>

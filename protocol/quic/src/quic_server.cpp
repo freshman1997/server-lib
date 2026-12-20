@@ -128,8 +128,7 @@ namespace yuan::net::quic
         if (!conn_ && !create_connection(datagram, error))
             return PollResult::failed;
 
-        remote_addr_ =
-            QuicUtils::make_ipv4_addr(datagram.peer.get_ip(), static_cast<uint16_t>(datagram.peer.get_port()));
+        remote_addr_ = QuicUtils::make_sockaddr(datagram.peer);
         path_ = QuicUtils::make_path(local_addr_, remote_addr_, this);
         remote_address_ = datagram.peer;
 
@@ -301,9 +300,8 @@ namespace yuan::net::quic
                 *error = "invalid QUIC Initial header";
             return false;
         }
-        sockaddr_in remote =
-            QuicUtils::make_ipv4_addr(datagram.peer.get_ip(), static_cast<uint16_t>(datagram.peer.get_port()));
-        local_addr_ = QuicUtils::make_ipv4_addr(socket_->local_address().get_ip(), local_port_);
+        sockaddr_storage remote = QuicUtils::make_sockaddr(datagram.peer);
+        local_addr_ = QuicUtils::make_sockaddr(socket_->local_address());
         ngtcp2_path path = QuicUtils::make_path(local_addr_, remote);
 
         ngtcp2_cid server_scid{};
@@ -384,8 +382,8 @@ namespace yuan::net::quic
         std::lock_guard lock(mutex_);
         datagrams_enabled_ = options.enable_datagrams;
         remote_address_ = peer;
-        local_addr_ = QuicUtils::make_ipv4_addr(socket_->local_address().get_ip(), local_port_);
-        remote_addr_ = QuicUtils::make_ipv4_addr(peer.get_ip(), static_cast<uint16_t>(peer.get_port()));
+        local_addr_ = QuicUtils::make_sockaddr(socket_->local_address());
+        remote_addr_ = QuicUtils::make_sockaddr(peer);
         path_ = QuicUtils::make_path(local_addr_, remote_addr_, this);
 
         server_scid_out = {};
@@ -459,8 +457,7 @@ namespace yuan::net::quic
             return PollResult::closed;
 
         remote_address_ = datagram.peer;
-        remote_addr_ =
-            QuicUtils::make_ipv4_addr(datagram.peer.get_ip(), static_cast<uint16_t>(datagram.peer.get_port()));
+        remote_addr_ = QuicUtils::make_sockaddr(datagram.peer);
         path_ = QuicUtils::make_path(local_addr_, remote_addr_, this);
 
         ngtcp2_pkt_info pi{};
@@ -724,12 +721,23 @@ namespace yuan::net::quic
 
     bool MultiServerEndpoint::attach_udp_socket(yuan::net::UdpSocket *socket, std::string *error)
     {
-        if (socket_ || !socket || !socket->valid() || !socket->local_port()) {
+        if (!socket || !socket->valid() || !socket->local_port()) {
+            if (error)
+                *error = "invalid external QUIC UDP socket";
+            return false;
+        }
+        if (owned_socket_) {
+            if (error)
+                *error = "QUIC endpoint already owns a UDP socket";
+            return false;
+        }
+        if (socket_ && !options_.external_receive) {
             if (error)
                 *error = "invalid external QUIC UDP socket";
             return false;
         }
         socket_ = socket;
+        local_port_ = socket_->local_port();
         return true;
     }
 

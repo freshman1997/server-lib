@@ -4,7 +4,7 @@
 #include "connection/ssh_global_request.h"
 #include "protocol/ssh_constants.h"
 #include "protocol/ssh_structures.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "coroutine/runtime_view.h"
 #include "net/acceptor/stream_acceptor.h"
 #include "net/connection/connection.h"

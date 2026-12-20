@@ -12,7 +12,7 @@
 #include "net/async/async_listener_host.h"
 #include "net/async/async_connection_context.h"
 #include "net/runtime/network_runtime.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -36,7 +36,7 @@ namespace yuan::net::mqtt
         void serve();
         void stop();
 
-        NetworkRuntime *runtime() const noexcept
+        NonOwningPtr<NetworkRuntime> runtime() const noexcept
         {
             return listener_.runtime();
         }

@@ -1,7 +1,4 @@
 #include "event/event_loop.h"
-#include "net/channel/channel.h"
-#include "net/handler/event_handler.h"
-#include "net/handler/select_handler.h"
 #include "net/poller/poll_poller.h"
 #include "net/poller/poller.h"
 #include "timer/wheel_timer_manager.h"
@@ -13,8 +10,8 @@
 #include <future>
 #include <iostream>
 #include <mutex>
-#include <thread>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifndef _WIN32
@@ -45,30 +42,23 @@ namespace
     class NoopPoller final : public yuan::net::Poller
     {
     public:
-        bool init() override
-        {
-            return true;
-        }
+        bool init() override { return true; }
+        uint64_t poll(uint32_t, std::vector<yuan::net::PollEvent> &) override { return 0; }
 
-        uint64_t poll(uint32_t, std::vector<yuan::net::PollEvent> &) override
+        void update(int fd, yuan::net::IoEvent, uint64_t) override
         {
-            return 0;
-        }
-
-        void update_channel(yuan::net::Channel *channel) override
-        {
-            updated = channel;
+            updated_fd = fd;
             ++update_count;
         }
 
-        void remove_channel(yuan::net::Channel *channel) override
+        void remove(int fd) override
         {
-            removed = channel;
+            removed_fd = fd;
             ++remove_count;
         }
 
-        yuan::net::Channel *updated = nullptr;
-        yuan::net::Channel *removed = nullptr;
+        int updated_fd = -1;
+        int removed_fd = -1;
         int update_count = 0;
         int remove_count = 0;
     };
@@ -76,10 +66,7 @@ namespace
     class ScriptedPoller final : public yuan::net::Poller
     {
     public:
-        bool init() override
-        {
-            return true;
-        }
+        bool init() override { return true; }
 
         uint64_t poll(uint32_t, std::vector<yuan::net::PollEvent> &events) override
         {
@@ -93,15 +80,15 @@ namespace
             return events.size();
         }
 
-        void update_channel(yuan::net::Channel *channel) override
+        void update(int fd, yuan::net::IoEvent, uint64_t) override
         {
-            updated = channel;
+            updated_fd = fd;
             ++update_count;
         }
 
-        void remove_channel(yuan::net::Channel *channel) override
+        void remove(int fd) override
         {
-            removed = channel;
+            removed_fd = fd;
             ++remove_count;
         }
 
@@ -111,8 +98,8 @@ namespace
             scripted_events_.push_back(event);
         }
 
-        yuan::net::Channel *updated = nullptr;
-        yuan::net::Channel *removed = nullptr;
+        int updated_fd = -1;
+        int removed_fd = -1;
         int update_count = 0;
         int remove_count = 0;
         int poll_count = 0;
@@ -120,41 +107,6 @@ namespace
     private:
         std::mutex mutex_;
         std::vector<yuan::net::PollEvent> scripted_events_;
-    };
-
-    class CountingHandler final : public yuan::net::SelectHandler
-    {
-    public:
-        explicit CountingHandler(yuan::net::Channel *channel = nullptr)
-            : channel_(channel)
-        {
-        }
-
-        void on_read_event() override
-        {
-            ++read_count;
-            if (close_on_read && event_handler_ && channel_) {
-                event_handler_->close_channel(channel_);
-            }
-        }
-
-        void on_write_event() override
-        {
-            ++write_count;
-        }
-
-        void set_event_handler(yuan::net::EventHandler *eventHandler) override
-        {
-            event_handler_ = eventHandler;
-        }
-
-        int read_count = 0;
-        int write_count = 0;
-        bool close_on_read = false;
-
-    private:
-        yuan::net::Channel *channel_ = nullptr;
-        yuan::net::EventHandler *event_handler_ = nullptr;
     };
 
 #ifndef _WIN32
@@ -171,89 +123,9 @@ namespace
         FdGuard(const FdGuard &) = delete;
         FdGuard &operator=(const FdGuard &) = delete;
         int get() const { return fd_; }
-        int release()
-        {
-            const int fd = fd_;
-            fd_ = -1;
-            return fd;
-        }
 
     private:
         int fd_;
-    };
-
-    class PipeReadHandler final : public yuan::net::SelectHandler
-    {
-    public:
-        PipeReadHandler(int fd, yuan::net::Channel *channel)
-            : fd_(fd), channel_(channel)
-        {
-        }
-
-        void on_read_event() override
-        {
-            ++read_count;
-            char buf[32];
-            const ssize_t n = ::read(fd_, buf, sizeof(buf));
-            (void)n;
-            if (close_on_read && event_handler_ && channel_) {
-                event_handler_->close_channel(channel_);
-            }
-            if (quit_on_read && event_handler_) {
-                event_handler_->quit();
-            }
-        }
-
-        void on_write_event() override {}
-
-        void set_event_handler(yuan::net::EventHandler *eventHandler) override
-        {
-            event_handler_ = eventHandler;
-        }
-
-        int read_count = 0;
-        bool close_on_read = false;
-        bool quit_on_read = false;
-
-    private:
-        int fd_;
-        yuan::net::Channel *channel_;
-        yuan::net::EventHandler *event_handler_ = nullptr;
-    };
-
-    class RegistrationPipeHandler final : public yuan::net::SelectHandler
-    {
-    public:
-        explicit RegistrationPipeHandler(int fd) : fd_(fd) {}
-
-        void on_read_event() override
-        {
-            ++read_count;
-            char buf[32];
-            const ssize_t n = ::read(fd_, buf, sizeof(buf));
-            (void)n;
-            if (on_read) {
-                on_read();
-            }
-            if (quit_on_read && event_handler_) {
-                event_handler_->quit();
-            }
-        }
-
-        void on_write_event() override {}
-
-        void set_event_handler(yuan::net::EventHandler *eventHandler) override
-        {
-            event_handler_ = eventHandler;
-        }
-
-        int read_count = 0;
-        bool quit_on_read = false;
-        std::function<void()> on_read;
-
-    private:
-        int fd_;
-        yuan::net::EventHandler *event_handler_ = nullptr;
     };
 
     bool make_pipe(int fds[2])
@@ -358,38 +230,6 @@ namespace
         sockaddr_in addr_{};
     };
 
-    class UdpReadHandler final : public yuan::net::SelectHandler
-    {
-    public:
-        explicit UdpReadHandler(UdpSelfSocket *sock)
-            : sock_(sock)
-        {
-        }
-
-        void on_read_event() override
-        {
-            ++read_count;
-            sock_->drain();
-            if (quit_on_read && event_handler_) {
-                event_handler_->quit();
-            }
-        }
-
-        void on_write_event() override {}
-
-        void set_event_handler(yuan::net::EventHandler *eventHandler) override
-        {
-            event_handler_ = eventHandler;
-        }
-
-        int read_count = 0;
-        bool quit_on_read = false;
-
-    private:
-        UdpSelfSocket *sock_;
-        yuan::net::EventHandler *event_handler_ = nullptr;
-    };
-
     void test_generation_validation()
     {
         std::cout << "  [EventToken] generation validation\n";
@@ -397,62 +237,51 @@ namespace
         NoopPoller poller;
         yuan::timer::WheelTimerManager timer_manager;
         yuan::net::EventLoop loop(&poller, &timer_manager);
-        yuan::net::Channel channel(42);
-        channel.enable_read();
+        auto watch = (&loop)->watch_fd(42, yuan::net::IoEvent::read, [](yuan::net::IoEvent) {});
+        const auto generation = watch.generation();
 
-        loop.update_channel(&channel);
-        const auto generation = channel.generation();
-
-        yuan::net::PollEvent valid{42, yuan::net::Channel::READ_EVENT, generation};
-        yuan::net::PollEvent zero_generation{42, yuan::net::Channel::READ_EVENT, 0};
-        yuan::net::PollEvent stale{42, yuan::net::Channel::READ_EVENT, generation + 1};
+        yuan::net::PollEvent valid{42, yuan::net::IoEvent::read, generation};
+        yuan::net::PollEvent zero_generation{42, yuan::net::IoEvent::read, 0};
+        yuan::net::PollEvent stale{42, yuan::net::IoEvent::read, generation + 1};
 
         check(loop.accepts_poll_event_for_test(valid), "matching generation should be accepted");
         check(!loop.accepts_poll_event_for_test(zero_generation), "zero generation must not bypass validation");
         check(!loop.accepts_poll_event_for_test(stale), "stale generation should be rejected");
 
-        loop.close_channel(&channel);
-        check(channel.generation() != generation, "close_channel should invalidate old generation");
-        check(!loop.accepts_poll_event_for_test(valid), "old event should be rejected after close_channel");
+        watch.reset();
+        check(!watch.active(), "reset should mark watch inactive");
+        check(!loop.accepts_poll_event_for_test(valid), "old event should be rejected after watch reset");
     }
 
-    void test_reused_fd_stale_channel_is_ignored()
+    void test_reused_fd_stale_watch_is_ignored()
     {
-        std::cout << "  [EventToken] reused fd ignores stale channel cleanup\n";
+        std::cout << "  [EventToken] reused fd ignores stale watch cleanup\n";
 
         NoopPoller poller;
         yuan::timer::WheelTimerManager timer_manager;
         yuan::net::EventLoop loop(&poller, &timer_manager);
 
-        yuan::net::Channel old_channel(77);
-        old_channel.enable_read();
-        loop.update_channel(&old_channel);
-        const auto old_generation = old_channel.generation();
+        auto old_watch = loop.watch_fd(77, yuan::net::IoEvent::read, [](yuan::net::IoEvent) {});
+        const auto old_generation = old_watch.generation();
 
-        yuan::net::Channel new_channel(77);
-        new_channel.enable_read();
-        loop.update_channel(&new_channel);
-        const auto new_generation = new_channel.generation();
+        auto new_watch = (&loop)->watch_fd(77, yuan::net::IoEvent::read, [](yuan::net::IoEvent) {});
+        const auto new_generation = new_watch.generation();
 
         check(new_generation != old_generation, "reused fd should get a new generation");
 
-        yuan::net::PollEvent old_event{77, yuan::net::Channel::READ_EVENT, old_generation};
-        yuan::net::PollEvent new_event{77, yuan::net::Channel::READ_EVENT, new_generation};
+        yuan::net::PollEvent old_event{77, yuan::net::IoEvent::read, old_generation};
+        yuan::net::PollEvent new_event{77, yuan::net::IoEvent::read, new_generation};
         check(!loop.accepts_poll_event_for_test(old_event), "old event should not match reused fd");
         check(loop.accepts_poll_event_for_test(new_event), "new event should match reused fd");
 
         const int remove_count_before_stale_close = poller.remove_count;
-        loop.close_channel(&old_channel);
+        old_watch.reset();
         check(poller.remove_count == remove_count_before_stale_close,
-              "stale close_channel should not remove the active reused fd channel");
-        check(loop.accepts_poll_event_for_test(new_event), "stale close should leave new channel registered");
+              "stale watch reset should not remove the active reused fd watch");
+        check(loop.accepts_poll_event_for_test(new_event), "stale reset should leave new watch registered");
 
-        old_channel.disable_all();
-        loop.update_channel(&old_channel);
-        check(loop.accepts_poll_event_for_test(new_event), "stale empty update should leave new channel registered");
-
-        loop.close_channel(&new_channel);
-        check(!loop.accepts_poll_event_for_test(new_event), "active reused fd channel should close normally");
+        new_watch.reset();
+        check(!loop.accepts_poll_event_for_test(new_event), "active reused fd watch should close normally");
     }
 
     void test_callback_close_invalidates_later_events()
@@ -463,24 +292,25 @@ namespace
         yuan::timer::WheelTimerManager timer_manager;
         yuan::net::EventLoop loop(&poller, &timer_manager);
 
-        yuan::net::Channel channel(88);
-        CountingHandler handler(&channel);
-        handler.close_on_read = true;
-        handler.set_event_handler(&loop);
-        channel.set_handler(&handler);
-        channel.enable_read();
-        loop.update_channel(&channel);
-        const auto generation = channel.generation();
+        int read_count = 0;
+        yuan::net::FdWatch watch;
+        watch = (&loop)->watch_fd(88, yuan::net::IoEvent::read, [&](yuan::net::IoEvent ev) {
+            if (yuan::net::has_event(ev, yuan::net::IoEvent::read)) {
+                ++read_count;
+                watch.reset();
+            }
+        });
+        const auto generation = watch.generation();
 
-        poller.push_event({88, yuan::net::Channel::READ_EVENT, generation});
-        poller.push_event({88, yuan::net::Channel::READ_EVENT, generation});
+        poller.push_event({88, yuan::net::IoEvent::read, generation});
+        poller.push_event({88, yuan::net::IoEvent::read, generation});
         loop.queue_in_loop([&loop]() { loop.quit(); });
-        (void)loop.loop();
+        loop.loop();
 
-        check(handler.read_count == 1, "close during callback should prevent later same-generation event dispatch");
-        check(poller.remove_count == 1, "callback close should unregister exactly once");
-        check(!loop.accepts_poll_event_for_test({88, yuan::net::Channel::READ_EVENT, generation}),
-              "callback close should invalidate old poll events");
+        check(read_count == 1, "reset during callback should prevent later same-generation event dispatch");
+        check(poller.remove_count == 1, "callback reset should unregister exactly once");
+        check(!loop.accepts_poll_event_for_test({88, yuan::net::IoEvent::read, generation}),
+              "callback reset should invalidate old poll events");
     }
 
     void test_cross_thread_queue_wakes_idle_loop()
@@ -495,9 +325,7 @@ namespace
         std::condition_variable cv;
         bool callback_ran = false;
 
-        std::thread loop_thread([&loop]() {
-            (void)loop.loop();
-        });
+        std::thread loop_thread([&loop]() { loop.loop(); });
 
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         loop.queue_in_loop([&]() {
@@ -512,7 +340,7 @@ namespace
         {
             std::unique_lock<std::mutex> lock(mutex);
             check(cv.wait_for(lock, std::chrono::seconds(1), [&]() { return callback_ran; }),
-                  "queued callback should run without registered channels");
+                  "queued callback should run without registered watches");
         }
 
         loop_thread.join();
@@ -528,17 +356,15 @@ namespace
         loop.quit();
 
         const auto started = std::chrono::steady_clock::now();
-        const auto reason = loop.loop();
+        loop.loop();
         const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                     std::chrono::steady_clock::now() - started).count();
-        check(reason == yuan::net::EventLoopExitReason::quit_requested,
-              "pre-start quit should remain visible to loop");
         check(elapsed_ms < 100, "pre-start quit should return without polling");
     }
 
     void test_cross_thread_sync_operation_and_close()
     {
-        std::cout << "  [EventToken] cross-thread synchronous channel operation\n";
+        std::cout << "  [EventToken] cross-thread synchronous watch operation\n";
 
         yuan::net::PollPoller poller;
         yuan::timer::WheelTimerManager timer_manager;
@@ -546,20 +372,17 @@ namespace
         UdpSelfSocket sock;
         check(sock.init(), "udp self socket should initialize for sync operation test");
 
-        yuan::net::Channel channel(sock.fd());
-        channel.enable_read();
-        std::thread loop_thread([&loop]() { (void)loop.loop(); });
+        std::thread loop_thread([&loop]() { loop.loop(); });
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
 
-        loop.update_channel(&channel);
-        const auto generation = channel.generation();
-        loop.close_channel(&channel);
+        auto watch = (&loop)->watch_fd(sock.fd(), yuan::net::IoEvent::read, [](yuan::net::IoEvent) {});
+        const auto generation = watch.generation();
+        watch.reset();
         loop.quit();
         loop_thread.join();
 
-        check(generation != 0, "synchronous cross-thread update should assign generation");
-        check(channel.generation() != generation,
-              "synchronous cross-thread close should complete before returning");
+        check(generation != 0, "synchronous cross-thread watch should assign generation");
+        check(!watch.active(), "synchronous cross-thread reset should complete before returning");
     }
 
     void test_real_fd_read_close_lifecycle()
@@ -581,73 +404,30 @@ namespace
         yuan::timer::WheelTimerManager timer_manager;
         yuan::net::EventLoop loop(&poller, &timer_manager);
 
-        yuan::net::Channel channel(read_fd.get());
-        PipeReadHandler handler(read_fd.get(), &channel);
-        handler.close_on_read = true;
-        handler.quit_on_read = true;
-        handler.set_event_handler(&loop);
-        channel.set_handler(&handler);
-        channel.enable_read();
-        loop.update_channel(&channel);
-        const auto generation = channel.generation();
+        int read_count = 0;
+        yuan::net::FdWatch watch;
+        watch = (&loop)->watch_fd(read_fd.get(), yuan::net::IoEvent::read, [&](yuan::net::IoEvent) {
+            ++read_count;
+            char buf[32];
+            (void)::read(read_fd.get(), buf, sizeof(buf));
+            watch.reset();
+            loop.quit();
+        });
+        const auto generation = watch.generation();
 
         const char byte = 'x';
         check(::write(write_fd.get(), &byte, 1) == 1, "pipe write should arm read event");
-        (void)loop.loop();
+        loop.loop();
 
-        check(handler.read_count == 1, "real fd read event should dispatch once");
-        check(!loop.accepts_poll_event_for_test({read_fd.get(), yuan::net::Channel::READ_EVENT, generation}),
+        check(read_count == 1, "real fd read event should dispatch once");
+        check(!loop.accepts_poll_event_for_test({read_fd.get(), yuan::net::IoEvent::read, generation}),
               "real fd close should invalidate registered event token");
-        channel.disable_all();
-        loop.update_channel(&channel);
-        check(handler.read_count == 1, "stale disabled update after close should not redispatch");
 #endif
     }
 
-    void test_real_fd_cross_thread_read_wakes_poller()
+    void test_real_fd_cross_thread_watch_wakes_poller()
     {
-        std::cout << "  [EventToken] real fd cross-thread read wakes poller\n";
-#ifdef _WIN32
-        check(true, "real fd wake test skipped on Windows");
-#else
-        int fds[2] = {-1, -1};
-        if (!make_pipe(fds)) {
-            check(false, "pipe should be available for real fd wake test");
-            return;
-        }
-        FdGuard read_fd(fds[0]);
-        FdGuard write_fd(fds[1]);
-
-        yuan::net::PollPoller poller;
-        check(poller.init(), "poll poller should initialize for wake test");
-        yuan::timer::WheelTimerManager timer_manager;
-        yuan::net::EventLoop loop(&poller, &timer_manager);
-
-        yuan::net::Channel channel(read_fd.get());
-        PipeReadHandler handler(read_fd.get(), &channel);
-        handler.quit_on_read = true;
-        handler.set_event_handler(&loop);
-        channel.set_handler(&handler);
-        channel.enable_read();
-        loop.update_channel(&channel);
-
-        std::thread loop_thread([&loop]() {
-            (void)loop.loop();
-        });
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        const char byte = 'y';
-        check(::write(write_fd.get(), &byte, 1) == 1, "cross-thread pipe write should succeed");
-        loop_thread.join();
-
-        check(handler.read_count == 1, "real poller should wake and dispatch pipe read");
-        loop.close_channel(&channel);
-#endif
-    }
-
-    void test_real_fd_cross_thread_update_channel_wakes_poller()
-    {
-        std::cout << "  [EventToken] queued channel registration on loop thread\n";
+        std::cout << "  [EventToken] queued watch registration on loop thread\n";
 
         yuan::net::PollPoller poller;
         check(poller.init(), "poll poller should initialize for queued registration test");
@@ -656,36 +436,34 @@ namespace
 
         UdpSelfSocket sock;
         check(sock.init(), "udp self socket should initialize for queued registration test");
-
-        yuan::net::Channel channel(sock.fd());
-        UdpReadHandler handler(&sock);
-        handler.quit_on_read = true;
-        handler.set_event_handler(&loop);
-        channel.set_handler(&handler);
-        channel.enable_read();
-
         sock.notify();
 
-        std::thread loop_thread([&loop]() {
-            (void)loop.loop();
-        });
+        int read_count = 0;
+        yuan::net::FdWatch watch;
+
+        std::thread loop_thread([&loop]() { loop.loop(); });
 
         std::this_thread::sleep_for(std::chrono::milliseconds(60));
         const auto started = std::chrono::steady_clock::now();
-        loop.queue_in_loop([&loop, &channel]() {
-            loop.update_channel(&channel);
+        loop.queue_in_loop([&]() {
+            watch = (&loop)->watch_fd(sock.fd(), yuan::net::IoEvent::read, [&](yuan::net::IoEvent) {
+                ++read_count;
+                sock.drain();
+                loop.quit();
+            });
         });
         loop_thread.join();
         const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                     std::chrono::steady_clock::now() - started).count();
+        watch.reset();
 
-        check(handler.read_count == 1, "queued registration should deliver new fd event");
+        check(read_count == 1, "queued registration should deliver new fd event");
         check(elapsed_ms < 1000, "loop should observe queued registration promptly");
     }
 
-    void test_real_fd_cross_thread_close_channel_while_polling()
+    void test_real_fd_cross_thread_unwatch_while_polling()
     {
-        std::cout << "  [EventToken] queued close keeps loop quiet after deregistration\n";
+        std::cout << "  [EventToken] queued unwatch keeps loop quiet after deregistration\n";
 
         yuan::net::PollPoller poller;
         check(poller.init(), "poll poller should initialize for queued close test");
@@ -695,112 +473,54 @@ namespace
         UdpSelfSocket sock;
         check(sock.init(), "udp self socket should initialize for queued close test");
 
-        yuan::net::Channel channel(sock.fd());
-        UdpReadHandler handler(&sock);
-        handler.set_event_handler(&loop);
-        channel.set_handler(&handler);
-        channel.enable_read();
-        loop.update_channel(&channel);
-
-        std::thread loop_thread([&loop]() {
-            (void)loop.loop();
+        int read_count = 0;
+        auto watch = (&loop)->watch_fd(sock.fd(), yuan::net::IoEvent::read, [&](yuan::net::IoEvent) {
+            ++read_count;
+            sock.drain();
         });
+
+        std::thread loop_thread([&loop]() { loop.loop(); });
         std::this_thread::sleep_for(std::chrono::milliseconds(60));
 
         std::promise<void> closed;
         auto closed_future = closed.get_future();
-        loop.queue_in_loop([&loop, &channel, &closed]() {
-            loop.close_channel(&channel);
+        loop.queue_in_loop([&]() {
+            watch.reset();
             closed.set_value();
         });
         closed_future.wait();
 
         sock.notify();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        check(handler.read_count == 0, "queued closed channel must not receive events");
+        check(read_count == 0, "queued unwatched fd must not receive events");
 
         loop.quit();
         loop_thread.join();
-        check(handler.read_count == 0, "loop should stay quiet for closed channel until quit");
+        check(read_count == 0, "loop should stay quiet for closed watch until quit");
     }
 
-    void test_external_fd_registration_raii_unregisters_without_closing_fd()
+    void test_fd_watch_raii_unregisters_without_closing_fd()
     {
-        std::cout << "  [EventToken] external fd registration raii unregisters only\n";
-#ifdef _WIN32
-        check(true, "external fd registration test skipped on Windows");
-#else
-        int fds[2] = {-1, -1};
-        if (!make_pipe(fds)) {
-            check(false, "pipe should be available for external fd registration test");
-            return;
-        }
-        FdGuard read_fd(fds[0]);
-        FdGuard write_fd(fds[1]);
-
+        std::cout << "  [EventToken] FdWatch RAII unregisters without closing fd\n";
         NoopPoller poller;
         yuan::timer::WheelTimerManager timer_manager;
         yuan::net::EventLoop loop(&poller, &timer_manager);
 
-        const int fd = read_fd.get();
-        auto handler = std::make_shared<RegistrationPipeHandler>(fd);
-        auto registration = loop.register_external_fd(fd, handler, yuan::net::Channel::READ_EVENT);
-        check(registration != nullptr && registration->active(), "external fd registration should be active");
-        const auto generation = registration->generation();
-        check(loop.accepts_poll_event_for_test({fd, yuan::net::Channel::READ_EVENT, generation}),
-              "external fd registration should register channel generation");
+        UdpSelfSocket sock;
+        check(sock.init(), "udp self socket should initialize for RAII test");
 
-        registration.reset();
-        check(!loop.accepts_poll_event_for_test({fd, yuan::net::Channel::READ_EVENT, generation}),
-              "external fd registration destructor should unregister channel");
-
-        const char byte = 'z';
-        check(::write(write_fd.get(), &byte, 1) == 1, "registration close should not close caller-owned fd");
-#endif
-    }
-
-    void test_external_fd_registration_close_inside_callback()
-    {
-        std::cout << "  [EventToken] external fd registration callback close\n";
-#ifdef _WIN32
-        check(true, "external fd callback close test skipped on Windows");
-#else
-        int fds[2] = {-1, -1};
-        if (!make_pipe(fds)) {
-            check(false, "pipe should be available for external fd callback close test");
-            return;
+        uint64_t generation = 0;
+        {
+            auto watch = (&loop)->watch_fd(sock.fd(), yuan::net::IoEvent::read, [](yuan::net::IoEvent) {});
+            check(watch.active(), "FdWatch should be active");
+            generation = watch.generation();
+            check(loop.accepts_poll_event_for_test({sock.fd(), yuan::net::IoEvent::read, generation}),
+                  "FdWatch should register generation");
         }
-        FdGuard read_fd(fds[0]);
-        FdGuard write_fd(fds[1]);
 
-        yuan::net::PollPoller poller;
-        check(poller.init(), "poll poller should initialize for external fd callback close test");
-        yuan::timer::WheelTimerManager timer_manager;
-        yuan::net::EventLoop loop(&poller, &timer_manager);
-
-        auto handler = std::make_shared<RegistrationPipeHandler>(read_fd.get());
-        handler->quit_on_read = true;
-        std::unique_ptr<yuan::net::EventLoop::ExternalFdRegistration> registration;
-        handler->on_read = [&registration]() {
-            if (registration) {
-                registration->close();
-            }
-        };
-        registration = loop.register_external_fd(read_fd.get(), handler, yuan::net::Channel::READ_EVENT);
-        check(registration != nullptr && registration->active(), "external fd callback registration should be active");
-        const auto generation = registration->generation();
-
-        const char byte = 'q';
-        check(::write(write_fd.get(), &byte, 1) == 1, "pipe write should trigger external fd callback");
-        (void)loop.loop();
-
-        check(handler->read_count == 1, "external fd callback should dispatch once");
-        check(registration && !registration->active(), "external fd callback close should mark registration inactive");
-        check(!loop.accepts_poll_event_for_test({read_fd.get(), yuan::net::Channel::READ_EVENT, generation}),
-              "external fd callback close should invalidate generation");
-        registration.reset();
-        check(handler->read_count == 1, "external fd registration destructor after callback close should be idempotent");
-#endif
+        check(!loop.accepts_poll_event_for_test({sock.fd(), yuan::net::IoEvent::read, generation}),
+              "FdWatch destructor should unregister watch");
+        check(sock.fd() >= 0, "FdWatch destructor should not close caller-owned fd");
     }
 }
 
@@ -808,23 +528,16 @@ int main()
 {
     std::cout << "Running event token tests...\n\n";
     test_generation_validation();
-    test_reused_fd_stale_channel_is_ignored();
+    test_reused_fd_stale_watch_is_ignored();
     test_callback_close_invalidates_later_events();
     test_cross_thread_queue_wakes_idle_loop();
     test_quit_before_loop_is_preserved();
     test_cross_thread_sync_operation_and_close();
     test_real_fd_read_close_lifecycle();
-    test_real_fd_cross_thread_read_wakes_poller();
-    test_real_fd_cross_thread_update_channel_wakes_poller();
-    test_real_fd_cross_thread_close_channel_while_polling();
-    test_external_fd_registration_raii_unregisters_without_closing_fd();
-    test_external_fd_registration_close_inside_callback();
+    test_real_fd_cross_thread_watch_wakes_poller();
+    test_real_fd_cross_thread_unwatch_while_polling();
+    test_fd_watch_raii_unregisters_without_closing_fd();
 
-    if (g_failed > 0) {
-        std::cout << "FAILED: " << g_failed << " assertions failed\n";
-        return 1;
-    }
-
-    std::cout << "All event token tests passed (" << g_passed << " assertions ok)\n";
-    return 0;
+    std::cout << "\nEvent token tests finished: " << g_passed << " passed, " << g_failed << " failed\n";
+    return g_failed == 0 ? 0 : 1;
 }

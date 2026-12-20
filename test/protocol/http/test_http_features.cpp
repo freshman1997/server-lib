@@ -1,15 +1,15 @@
-#include "bootstrap.h"
-#include "eventbus/event_bus.h"
+#include "app/bootstrap.h"
+#include "base/eventbus/event_bus.h"
 #include "http/http_service.h"
 #include "http2/hpack_decoder.h"
 #include "http2/hpack_encoder.h"
 #include "http_server.h"
 #include "net/runtime/network_runtime.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 #include "request.h"
 #include "response.h"
-#include "runtime_context.h"
-#include "server_service_events.h"
+#include "app/runtime_context.h"
+#include "server/common/include/server_service_events.h"
 
 #include <any>
 #include <atomic>
@@ -2940,22 +2940,22 @@ namespace
                        });
 
         yuan::app::RuntimeContext context;
-        context.app_name = "http-shared-runtime-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 8;
-        context.runtime_worker_count = 4;
-        context.worker_index = 1;
-        context.active_service_name = "http";
-        context.service_index = 2;
-        context.service_instance_index = 1;
-        context.service_instance_count = 4;
-        context.shared_runtime = &runtime;
-        context.event_bus = bus;
+        context.config.app_name = "http-shared-runtime-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 8;
+        context.worker.worker_count = 4;
+        context.worker.worker_index = 1;
+        context.service.service_name = "http";
+        context.service.service_index = 2;
+        context.service.instance_index = 1;
+        context.service.instance_count = 4;
+        context.services.shared_runtime = &runtime;
+        context.services.event_bus = bus;
 
         yuan::net::http::HttpServerConfig cfg;
         cfg.enable_keep_alive = false;
         yuan::server::HttpService service(port, cfg);
-        service.set_runtime_context(context);
+        service.on_attach(context);
         const bool service_ready = service.init();
         check(service_ready, "shared-runtime HTTP service should init");
         if (!service_ready) {
@@ -3024,18 +3024,16 @@ namespace
         }
 
         yuan::app::RuntimeContext context;
-        context.app_name = "http-bootstrap-worker-runtime-test";
-        context.run_mode = yuan::app::RunMode::multi_thread;
-        context.worker_threads = 2;
-        context.runtime_workers.worker_count = 1;
-        context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        context.config.app_name = "http-bootstrap-worker-runtime-test";
+        context.config.run_mode = yuan::app::RunMode::multi_thread;
+        context.config.worker_count = 2;
+        context.worker.worker_count = 1;
+        context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::Application application(context);
         yuan::app::ServiceDescriptor descriptor;
         descriptor.name = "http";
         descriptor.type_name = "yuan::server::HttpService";
-        descriptor.contract_id = "server.http";
-        descriptor.contract_version = 1;
         descriptor.placement.mode = yuan::app::PlacementMode::singleton;
         descriptor.endpoints.push_back(yuan::app::ServiceEndpoint{
             "http",

@@ -12,7 +12,7 @@ add_executable(release_nas_server
     nas_server_main.cpp
 )
 target_compile_features(release_nas_server PUBLIC cxx_std_20)
-target_link_libraries(release_nas_server PUBLIC App ServerServiceNas)
+target_link_libraries(release_nas_server PUBLIC CoreApp ServerServiceNas CoreRuntime)
 target_include_directories(release_nas_server PUBLIC
     "${CMAKE_SOURCE_DIR}"
 )

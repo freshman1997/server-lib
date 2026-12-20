@@ -1,9 +1,20 @@
-cmake_minimum_required(VERSION 3.12)
-project(App)
+cmake_minimum_required(VERSION 3.16)
+project(CoreApp)
 
-file(GLOB_RECURSE APP_ALL_SRC CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+add_library(CoreApp
+    src/runtime_context.cpp
+    src/service_registry.cpp
+    src/worker_plan.cpp
+    src/endpoint_manager.cpp
+    src/worker_supervisor.cpp
+    src/application.cpp
+    src/bootstrap.cpp
+    src/metrics/resource_usage_reporter.cpp
+)
 
-add_library(App ${APP_ALL_SRC})
-target_compile_features(App PUBLIC cxx_std_20)
-target_link_libraries(App PUBLIC Core Logger)
-target_include_directories(App PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>" "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_compile_features(CoreApp PUBLIC cxx_std_20)
+target_link_libraries(CoreApp PUBLIC CoreRuntime CoreBase Logger)
+target_include_directories(CoreApp PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
+)

@@ -1,7 +1,7 @@
 #ifndef __NET_SSH_TRANSPORT_SSH_PACKET_CODEC_H__
 #define __NET_SSH_TRANSPORT_SSH_PACKET_CODEC_H__
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "transport/ssh_cipher_context.h"
 #include "protocol/ssh_constants.h"
 #include <cstddef>

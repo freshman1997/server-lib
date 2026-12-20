@@ -1,6 +1,6 @@
 #include "plugin_http_bridge.h"
 
-#include "http/http_service.h"
+#include "http_server.h"
 #include "plugin_host_service.h"
 #include "request.h"
 #include "response.h"
@@ -34,20 +34,21 @@ bool method_matches(const std::string &expected, yuan::net::http::HttpRequest *r
 namespace yuan::server
 {
 
-bool install_plugin_http_bridge(yuan::app::PluginHostService &plugin_host, HttpService &http_service)
+bool install_plugin_http_bridge(yuan::app::PluginHostService &plugin_host,
+                                yuan::net::http::HttpServer &server)
 {
-    plugin_host.set_http_server_accessor([&http_service]() -> void * {
-        return &http_service.server();
+    plugin_host.set_http_server_accessor([&server]() -> void * {
+        return &server;
     });
 
     plugin_host.set_http_installers(
-        [&http_service](std::shared_ptr<yuan::plugin::HttpMiddlewareCallback> callback,
-                        std::string name) -> uint64_t {
+        [&server](std::shared_ptr<yuan::plugin::HttpMiddlewareCallback> callback,
+                  std::string name) -> uint64_t {
             if (!callback) {
                 return 0;
             }
 
-            return http_service.server().use(
+            return server.use(
                 [callback = std::move(callback)](yuan::net::http::HttpRequest *req,
                                                  yuan::net::http::HttpResponse *resp) {
                     auto cb = callback ? *callback : nullptr;
@@ -63,15 +64,15 @@ bool install_plugin_http_bridge(yuan::app::PluginHostService &plugin_host, HttpS
                 },
                 name.c_str());
         },
-        [&http_service](std::shared_ptr<yuan::plugin::HttpRouteCallback> callback,
-                        std::string route_path,
-                        std::string route_method,
-                         std::string name) -> uint64_t {
+        [&server](std::shared_ptr<yuan::plugin::HttpRouteCallback> callback,
+                  std::string route_path,
+                  std::string route_method,
+                  std::string name) -> uint64_t {
             if (!callback || route_path.empty()) {
                 return 0;
             }
 
-            return http_service.server().use(
+            return server.use(
                 [callback = std::move(callback),
                  route_path = std::move(route_path),
                  route_method = std::move(route_method)](
@@ -92,8 +93,8 @@ bool install_plugin_http_bridge(yuan::app::PluginHostService &plugin_host, HttpS
                 },
                 name.c_str());
         },
-        [&http_service](uint64_t token) -> bool {
-            return http_service.server().unuse(token);
+        [&server](uint64_t token) -> bool {
+            return server.unuse(token);
         });
 
     return true;

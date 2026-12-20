@@ -6,10 +6,9 @@ add_library(YuanRpc ${YUAN_RPC_SOURCES})
 target_compile_features(YuanRpc PUBLIC cxx_std_20)
 target_include_directories(YuanRpc PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../../core/core/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 
-target_link_libraries(YuanRpc PUBLIC Core)
+target_link_libraries(YuanRpc PUBLIC CoreBase)
 
 if(YUAN_ENABLE_TRACY)
     target_compile_definitions(YuanRpc PUBLIC YUAN_ENABLE_TRACY=1)

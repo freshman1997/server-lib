@@ -759,24 +759,12 @@ namespace
         {
         }
 
-        yuan::net::ConnectionHandler *get_connection_handler() const override
+        std::shared_ptr<yuan::net::ConnectionHandler> connection_handler() const override
         {
             return nullptr;
         }
 
         void set_ssl_handler(std::shared_ptr<yuan::net::SSLHandler>) override
-        {
-        }
-
-        void on_read_event() override
-        {
-        }
-
-        void on_write_event() override
-        {
-        }
-
-        void set_event_handler(yuan::net::EventHandler *) override
         {
         }
 

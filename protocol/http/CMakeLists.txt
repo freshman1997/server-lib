@@ -8,7 +8,7 @@ endif()
 FILE(GLOB_RECURSE HTTP_SRC "./src/*.cpp")
 
 add_library(HttpProto ${HTTP_SRC})
-target_link_libraries(HttpProto PUBLIC Core)
+target_link_libraries(HttpProto PUBLIC CoreRuntime ProtocolCommon)
 
 if (TARGET brotlicommon AND TARGET brotlienc)
     target_link_libraries(HttpProto PUBLIC brotlienc brotlicommon)

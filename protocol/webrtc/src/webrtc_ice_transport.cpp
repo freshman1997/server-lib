@@ -1,6 +1,7 @@
 #include "webrtc_ice_transport.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdlib>
 #include <memory>
@@ -48,8 +49,9 @@ bool parse_u16(const std::string &text, uint16_t &out)
 
 std::string make_mock_transaction_id(uint64_t now_ms)
 {
-    static uint64_t counter = 1;
-    return std::string("mock-stun-") + std::to_string(now_ms) + "-" + std::to_string(counter++);
+    static std::atomic<uint64_t> counter{ 1 };
+    return std::string("mock-stun-") + std::to_string(now_ms) + "-" +
+           std::to_string(counter.fetch_add(1, std::memory_order_relaxed));
 }
 
 std::vector<std::string> tokenize_candidate(const std::string &candidate_text)

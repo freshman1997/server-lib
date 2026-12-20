@@ -18,6 +18,7 @@
 
 #include "torrent_meta.h"
 #include "nat_config.h"
+#include "net/handler/connection_handler.h"
 #include "net/runtime/network_runtime.h"
 #include <atomic>
 #include <memory>

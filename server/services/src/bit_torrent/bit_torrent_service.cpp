@@ -313,7 +313,7 @@ namespace yuan::server
             return;
         }
         uint16_t port = static_cast<uint16_t>(client.get_listen_port());
-        auto *nat = client.get_nat_manager();
+        auto nat = client.get_nat_manager();
         auto info_hash = meta.info_hash_;
         shared_runtime_->dispatch([this, info_hash = std::move(info_hash), port, nat]() {
             if (!shared_dht_node_ || !shared_dht_node_->is_running()) {
@@ -871,18 +871,18 @@ namespace yuan::server
         return sit != seeding_clients_.end() ? sit->second : nullptr;
     }
 
-    void BitTorrentService::set_runtime_context(const yuan::app::RuntimeContext &context)
+    void BitTorrentService::on_attach(const yuan::app::RuntimeContext &context)
     {
-        host_.set_runtime_context(context);
-        if (context.shared_runtime) {
-            shared_runtime_ = context.shared_runtime;
+        host_.on_attach(context);
+        if (context.services.shared_runtime) {
+            shared_runtime_ = context.services.shared_runtime;
         } else {
             bt_runtime_ = std::make_unique<yuan::net::NetworkRuntime>();
             shared_runtime_ = bt_runtime_.get();
         }
     }
 
-    void BitTorrentService::start()
+    bool BitTorrentService::start()
     {
         if (bt_runtime_) {
             bt_runtime_thread_ = std::thread([this]() {
@@ -909,7 +909,7 @@ namespace yuan::server
                 if (nat_manager_ && nat_manager_->is_igd_discovered()) {
                     ext_ip = nat_manager_->get_external_ip();
                 }
-                if (!shared_dht_node_->start(default_nat_config_, shared_runtime_, ext_ip)) {
+                if (!shared_dht_node_->start(default_nat_config_, shared_runtime_ ? &*shared_runtime_ : nullptr, ext_ip)) {
                     std::cout << "DHT: shared node start failed" << std::endl;
                     shared_dht_node_.reset();
                 } else {
@@ -918,7 +918,7 @@ namespace yuan::server
             });
         }
 
-        host_.start_inline([this]() {
+        return host_.start_inline([this]() {
             if (!torrent_file_path_.empty() && tasks_.empty()) {
                 std::string error;
                 (void)add_task(torrent_file_path_, save_path_, true, &error);
@@ -968,8 +968,6 @@ namespace yuan::server
                 }
             }
         });
-        return true;
-
         if (bt_runtime_) {
             bt_runtime_->stop();
         }
@@ -993,6 +991,7 @@ namespace yuan::server
                 });
             }
         }
+        return true;
     }
 
 } // namespace yuan::server

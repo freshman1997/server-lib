@@ -1,6 +1,6 @@
 #include "socks5_packet_parser.h"
-#include "buffer/byte_buffer.h"
-#include "endian/endian.hpp"
+#include "base/buffer/byte_buffer.h"
+#include "base/endian.h"
 
 #ifdef _WIN32
 #include <winsock2.h>

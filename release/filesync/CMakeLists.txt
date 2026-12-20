@@ -11,10 +11,10 @@ target_compile_features(release_filesync_server PUBLIC cxx_std_20)
 target_compile_definitions(release_filesync_server PRIVATE FILESYNC_DEFAULT_CONFIG="server_config.json")
 target_include_directories(release_filesync_server PUBLIC
     "${CMAKE_SOURCE_DIR}/third_party/json/include"
-    "${CMAKE_SOURCE_DIR}/core/core/include"
+    "${CMAKE_SOURCE_DIR}/core/runtime/include"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-target_link_libraries(release_filesync_server PUBLIC Core)
+target_link_libraries(release_filesync_server PUBLIC CoreRuntime)
 if (WIN32)
     target_link_libraries(release_filesync_server PUBLIC ws2_32)
 else()
@@ -32,10 +32,10 @@ target_compile_features(release_filesync_client PUBLIC cxx_std_20)
 target_compile_definitions(release_filesync_client PRIVATE FILESYNC_DEFAULT_CONFIG="client_config.json")
 target_include_directories(release_filesync_client PUBLIC
     "${CMAKE_SOURCE_DIR}/third_party/json/include"
-    "${CMAKE_SOURCE_DIR}/core/core/include"
+    "${CMAKE_SOURCE_DIR}/core/runtime/include"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-target_link_libraries(release_filesync_client PUBLIC Core)
+target_link_libraries(release_filesync_client PUBLIC CoreRuntime)
 if (WIN32)
     target_link_libraries(release_filesync_client PUBLIC ws2_32)
 else()
@@ -52,10 +52,10 @@ add_executable(release_filesync_tests filesync_tests.cpp filesync_transfer.cpp f
 target_compile_features(release_filesync_tests PUBLIC cxx_std_20)
 target_include_directories(release_filesync_tests PUBLIC
     "${CMAKE_SOURCE_DIR}/third_party/json/include"
-    "${CMAKE_SOURCE_DIR}/core/core/include"
+    "${CMAKE_SOURCE_DIR}/core/runtime/include"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-target_link_libraries(release_filesync_tests PUBLIC Core)
+target_link_libraries(release_filesync_tests PUBLIC CoreRuntime)
 if (WIN32)
     target_link_libraries(release_filesync_tests PUBLIC ws2_32)
 else()

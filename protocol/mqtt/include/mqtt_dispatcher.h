@@ -10,7 +10,7 @@
 #include "mqtt_codec.h"
 #include "mqtt_packet.h"
 #include "mqtt_properties.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include <cstdint>
 #include <string>
 #include <vector>

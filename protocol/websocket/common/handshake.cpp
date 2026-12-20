@@ -1,6 +1,6 @@
 #include "handshake.h"
-#include "base/utils/base64.h"
-#include "base/utils/string_util.h"
+#include "base/encoding/base64.h"
+#include "base/string/string_util.h"
 #include "packet.h"
 #include "header_key.h"
 #include "request.h"

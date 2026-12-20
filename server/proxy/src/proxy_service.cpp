@@ -1,15 +1,15 @@
 #include "proxy_service.h"
 
-#include "base/utils/base64.h"
+#include "base/encoding/base64.h"
 #include "coroutine/completion_event.h"
-#include "coroutine/connect_awaitable.h"
+#include "coroutine/io_awaitable.h"
 #include "coroutine/io_result.h"
 #include "coroutine/task.h"
 #include "logger.h"
 #include "net/async/async_connection_context.h"
 #include "net/async/async_listener_host.h"
 #include "net/connection/connection.h"
-#include "net/connection/connection_handle.h"
+
 #include "net/auth_rate_limiter.h"
 #include "net/ip_policy.h"
 #include "net/runtime/network_runtime.h"
@@ -478,8 +478,8 @@ namespace
     struct RelaySharedState
     {
         yuan::coroutine::RuntimeView runtime;
-        yuan::net::ConnectionHandle client_connection;
-        yuan::net::ConnectionHandle upstream_connection;
+        yuan::net::ConnectionPtr client_connection;
+        yuan::net::ConnectionPtr upstream_connection;
         std::string client_addr;
         std::string upstream_addr;
         std::string method;
@@ -732,7 +732,7 @@ namespace
         const bool plain_http_downstream = !client_to_upstream && state->method != "CONNECT";
 
         while (!state->closed.load(std::memory_order_acquire) && src->is_connected() && dst->is_connected()) {
-            auto read_result = co_await runtime.read(src_handle, idle_timeout_ms);
+            auto read_result = co_await yuan::coroutine::async_read(runtime, src_handle, idle_timeout_ms);
             const bool peer_input_shutdown =
                 read_result.status == yuan::coroutine::IoStatus::connection_closed &&
                 src && src->input_shutdown();
@@ -854,7 +854,7 @@ namespace
                 }
             }
 
-            auto wr = co_await runtime.write(dst_handle, read_result.data, idle_timeout_ms);
+            auto wr = co_await yuan::coroutine::async_write(runtime, dst_handle, read_result.data, idle_timeout_ms);
             if (state->max_session_buffer_bytes > 0) {
                 state->pending_buffer_bytes.fetch_sub(bytes, std::memory_order_relaxed);
             }
@@ -1405,8 +1405,8 @@ namespace
 
         auto relay_state = std::make_shared<RelaySharedState>();
         relay_state->runtime = runtime;
-        relay_state->client_connection = yuan::net::ConnectionHandle(ctx.connection());
-        relay_state->upstream_connection = yuan::net::ConnectionHandle(connect_result.connection);
+        relay_state->client_connection = ctx.connection();
+        relay_state->upstream_connection = connect_result.connection;
         relay_state->client_addr = peer_text;
         relay_state->upstream_addr = upstream_peer_text;
         relay_state->method = method;
@@ -1556,8 +1556,8 @@ namespace yuan::server
         struct SessionContext
         {
             uint64_t session_id = 0;
-            yuan::net::ConnectionHandle client_connection;
-            yuan::net::ConnectionHandle upstream_connection;
+            yuan::net::ConnectionPtr client_connection;
+            yuan::net::ConnectionPtr upstream_connection;
             std::shared_ptr<RelaySharedState> relay_state;
             std::string client_addr;
             std::string client_ip;
@@ -1652,7 +1652,7 @@ namespace yuan::server
         data_->listener.close();
         data_->owned_runtime = shared_runtime_ ? nullptr : std::make_unique<yuan::net::NetworkRuntime>();
 
-        auto *runtime = shared_runtime_ ? shared_runtime_ : data_->owned_runtime.get();
+        auto runtime = shared_runtime_ ? shared_runtime_ : yuan::make_non_owning(data_->owned_runtime.get());
         if (!runtime) {
             return false;
         }
@@ -1660,19 +1660,18 @@ namespace yuan::server
         return data_->listener.bind(config_.listen_host, static_cast<uint16_t>(config_.port), *runtime);
     }
 
-    void ProxyService::start()
+    bool ProxyService::start()
     {
         if (shared_runtime_) {
-            host_.start_inline([this]() { serve_loop(); });
-            return;
+            return host_.start_inline([this]() { serve_loop(); });
         }
-        host_.start([this]() { serve_loop(); });
+        return host_.start([this]() { serve_loop(); });
     }
 
     bool ProxyService::stop()
     {
         stop_requested_.store(true, std::memory_order_relaxed);
-        auto *runtime = data_->listener.runtime();
+        auto runtime = data_->listener.runtime();
         if (runtime) {
             runtime->dispatch([this]() {
                 data_->listener.close();
@@ -1748,10 +1747,10 @@ namespace yuan::server
         return true;
     }
 
-    void ProxyService::set_runtime_context(const yuan::app::RuntimeContext &context)
+    void ProxyService::on_attach(const yuan::app::RuntimeContext &context)
     {
-        host_.set_runtime_context(context);
-        shared_runtime_ = context.shared_runtime;
+        host_.on_attach(context);
+        shared_runtime_ = context.services.shared_runtime;
     }
 
     void ProxyService::serve_loop()
@@ -1808,7 +1807,7 @@ namespace yuan::server
                      reason);
         };
 
-        auto *runtime = data_->listener.runtime();
+        auto runtime = data_->listener.runtime();
         if (runtime) {
             data_->session_sweep_timer = runtime->schedule_periodic(
                 1000,
@@ -1991,7 +1990,7 @@ namespace yuan::server
         }
 
         auto accept_loop = [this, publish_state_transition]() -> yuan::coroutine::Task<void> {
-            auto *listener_runtime = data_->listener.runtime();
+            auto listener_runtime = data_->listener.runtime();
             auto acceptor = data_->listener.acceptor();
             if (!listener_runtime || !acceptor) {
                 co_return;
@@ -2068,7 +2067,7 @@ namespace yuan::server
                 accepted_sessions_.fetch_add(1, std::memory_order_relaxed);
                 auto session = std::make_shared<ProxyServiceData::SessionContext>();
                 session->session_id = session_id;
-                session->client_connection = yuan::net::ConnectionHandle(conn);
+                session->client_connection = conn;
                 session->client_addr = client_addr;
                 session->client_ip = client_ip;
                 {
@@ -2103,7 +2102,7 @@ namespace yuan::server
                         publish_state_transition(session, next_state, reason);
                     },
                     [session](const std::shared_ptr<yuan::net::Connection> &upstream) {
-                        session->upstream_connection = yuan::net::ConnectionHandle(upstream);
+                        session->upstream_connection = upstream;
                         if (upstream) {
                             std::lock_guard<std::mutex> lock(session->mutex);
                             session->upstream_addr = format_remote_address(upstream->get_remote_address());

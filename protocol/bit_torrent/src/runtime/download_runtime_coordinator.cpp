@@ -2,7 +2,6 @@
 
 #include "nat/nat_manager.h"
 #include "net/runtime/network_runtime.h"
-#include "base/owner_ptr.h"
 #include "base/time.h"
 
 #include <chrono>
@@ -110,7 +109,7 @@ namespace yuan::net::bit_torrent
     {
         PeerSessionConfig peer_config;
         peer_config.runtime_ = config_.runtime_;
-        peer_config.nat_manager_ = yuan::base::owner_ptr(nat_manager_);
+        peer_config.nat_manager_ = (nat_manager_).get();
         peer_config.meta_ = config_.meta_;
         peer_config.peer_id_ = config_.peer_id_;
         peer_config.pieces_have_ = config_.pieces_have_;
@@ -153,7 +152,7 @@ namespace yuan::net::bit_torrent
         nat_manager_->start(config_.nat_config_, *config_.meta_, *config_.peer_id_,
                             *config_.pieces_have_, config_.runtime_);
 
-        peer_session_->set_nat_manager(yuan::base::owner_ptr(nat_manager_));
+        peer_session_->set_nat_manager((nat_manager_).get());
         configure_peer_session();
         peer_session_->bind_nat_runtime();
     }

@@ -7,47 +7,26 @@
 #include "content_type.h"
 #include "packet.h"
 #include "content/content_parser.h"
-#include "base/owner_ptr.h"
 
 namespace yuan::net::http
 {
-    namespace
-    {
-        template <typename T>
-        T *back_ptr_of(const std::vector<std::shared_ptr<T> > &owners)
-        {
-            if (owners.empty()) {
-                return nullptr;
-            }
-            return yuan::base::owner_ptr(owners.back());
-        }
-    }
-
     ContentParserFactory::ContentParserFactory()
     {
         auto text = std::make_shared<TextContentParser>();
-        text_parser_instance = yuan::base::owner_ptr(text);
-        owned_parsers_.push_back(text);
+        parsers_[ContentType::text_plain] = text;
+        parsers_[ContentType::text_html] = text;
+        parsers_[ContentType::text_javascript] = text;
+        parsers_[ContentType::text_style_sheet] = text;
 
-        parsers_[ContentType::text_plain] = text_parser_instance;
-        parsers_[ContentType::text_html] = text_parser_instance;
-        parsers_[ContentType::text_javascript] = text_parser_instance;
-        parsers_[ContentType::text_style_sheet] = text_parser_instance;
-
-        owned_parsers_.push_back(std::make_shared<MultipartFormDataParser>());
-        parsers_[ContentType::multpart_form_data] = back_ptr_of(owned_parsers_);
-        owned_parsers_.push_back(std::make_shared<MultipartByterangesParser>());
-        parsers_[ContentType::multpart_byte_ranges] = back_ptr_of(owned_parsers_);
-        owned_parsers_.push_back(std::make_shared<JsonContentParser>());
-        parsers_[ContentType::application_json] = back_ptr_of(owned_parsers_);
-        owned_parsers_.push_back(std::make_shared<UrlEncodedContentParser>());
-        parsers_[ContentType::x_www_form_urlencoded] = back_ptr_of(owned_parsers_);
+        parsers_[ContentType::multpart_form_data] = std::make_shared<MultipartFormDataParser>();
+        parsers_[ContentType::multpart_byte_ranges] = std::make_shared<MultipartByterangesParser>();
+        parsers_[ContentType::application_json] = std::make_shared<JsonContentParser>();
+        parsers_[ContentType::x_www_form_urlencoded] = std::make_shared<UrlEncodedContentParser>();
     }
 
     ContentParserFactory::~ContentParserFactory()
     {
         parsers_.clear();
-        owned_parsers_.clear();
     }
 
     bool ContentParserFactory::parse_content(HttpPacket * packet)
@@ -58,13 +37,13 @@ namespace yuan::net::http
             auto *raw_parser = packet->get_pre_content_parser();
             if (!raw_parser) {
                 auto owned = std::make_shared<ChunkedContentParser>();
-                chunked_parser = yuan::base::owner_ptr(owned);
+                chunked_parser = owned.get();
                 packet->set_pre_content_parser(std::move(owned));
             } else {
                 chunked_parser = dynamic_cast<ChunkedContentParser *>(raw_parser);
                 if (!chunked_parser) {
                     auto owned = std::make_shared<ChunkedContentParser>();
-                    chunked_parser = yuan::base::owner_ptr(owned);
+                    chunked_parser = owned.get();
                     packet->set_pre_content_parser(std::move(owned));
                 }
             }
@@ -92,6 +71,6 @@ namespace yuan::net::http
     bool ContentParserFactory::can_parse(ContentType type)
     {
         auto it = parsers_.find(type);
-        return it != parsers_.end() && it->second->can_parse(type);
+        return it != parsers_.end() && it->second && it->second->can_parse(type);
     }
 }

@@ -7,7 +7,7 @@
 #include "algorithm/ssh_algorithm_registry.h"
 #include "crypto/ssh_crypto_openssl.h"
 #include "transport/ssh_transport.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 #include <functional>
 #include <string>

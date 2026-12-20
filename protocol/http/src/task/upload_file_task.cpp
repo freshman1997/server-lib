@@ -2,10 +2,8 @@
 
 #include "logger.h"
 #include "base/time.h"
-#include "net/channel/channel.h"
 #include "net/connection/connection.h"
-#include "net/connection/stream_transport.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 
 #include <algorithm>
 #include <cstring>
@@ -94,17 +92,11 @@ namespace yuan::net::http
             return false;
         }
 
-        auto *transport = dynamic_cast<::yuan::net::StreamTransport *>(conn);
-        if (!transport || conn->get_ssl_handler()) {
+        if (conn->get_ssl_handler()) {
             return false;
         }
 
-        const auto *channel = transport->stream_channel();
-        if (!channel) {
-            return false;
-        }
-
-        const int socket_fd = channel->get_fd();
+        const int socket_fd = conn->native_fd();
         if (socket_fd < 0) {
             return false;
         }

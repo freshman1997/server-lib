@@ -1,6 +1,5 @@
 #include "smb_share.h"
 #include "protocol/smb2_codec.h"
-#include "base/owner_ptr.h"
 
 #include <algorithm>
 #include <cstring>
@@ -104,7 +103,7 @@ namespace yuan::net::smb
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = shares_.find(name);
         if (it != shares_.end()) {
-            return yuan::base::owner_ptr(it->second);
+            return (it->second).get();
         }
         return nullptr;
     }
@@ -128,7 +127,7 @@ namespace yuan::net::smb
                               name,
                               share
                           ] : shares_) {
-            result.push_back(yuan::base::owner_ptr(share));
+            result.push_back((share).get());
         }
         return result;
     }
@@ -141,7 +140,7 @@ namespace yuan::net::smb
                               share
                           ] : shares_) {
             if (share->type() == type) {
-                return yuan::base::owner_ptr(share);
+                return (share).get();
             }
         }
         return nullptr;

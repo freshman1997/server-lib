@@ -3,24 +3,24 @@
 
 #include "mqtt.h"
 #include "mqtt/mqtt_service_enhanced_handler.h"
-#include "server/proxy/include/server_runtime_host.h"
-#include "service.h"
+#include "server/common/include/server_runtime_host.h"
+#include "app/service.h"
 
 #include <memory>
 #include <string>
 
 namespace yuan::server
 {
-    class MqttService : public yuan::app::Service, public yuan::app::RuntimeContextAwareService
+    class MqttService : public yuan::app::Service
     {
     public:
         explicit MqttService(int port, yuan::net::mqtt::MqttServerConfig config = {});
         ~MqttService() override;
 
         bool init() override;
-        void start() override;
+        bool start() override;
         bool stop() override;
-        void set_runtime_context(const yuan::app::RuntimeContext &context) override;
+        void on_attach(const yuan::app::RuntimeContext &context) override;
 
         yuan::net::mqtt::MqttServer &server();
         const yuan::net::mqtt::MqttServer &server() const;
@@ -45,7 +45,7 @@ namespace yuan::server
         std::unique_ptr<MqttEnhancedHandler> enhanced_handler_;
         bool use_enhanced_handler_ = true;
         ServerRuntimeHost host_;
-        yuan::net::NetworkRuntime *shared_runtime_ = nullptr;
+        yuan::NonOwningPtr<yuan::net::NetworkRuntime> shared_runtime_ = nullptr;
     };
 }
 

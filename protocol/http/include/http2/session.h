@@ -1,7 +1,7 @@
 #ifndef __NET_HTTP2_SESSION_H__
 #define __NET_HTTP2_SESSION_H__
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "http2/frame_codec.h"
 #include "http2/hpack_decoder.h"
 #include "http2/hpack_encoder.h"

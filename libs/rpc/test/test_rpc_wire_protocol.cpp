@@ -332,7 +332,8 @@ namespace
     {
         yuan::rpc::CallOptions options;
         options.coroutine_id = 4242;
-        co_return co_await client.call_async<yuan::rpc::JsonText, yuan::rpc::JsonText>(route, yuan::rpc::JsonText{"co"}, options);
+        const yuan::rpc::JsonText request{"co"};
+        co_return co_await client.call_async<yuan::rpc::JsonText, yuan::rpc::JsonText>(route, request, options);
     }
 
     yuan::rpc::RpcTask<yuan::rpc::JsonText> coroutine_timeout(yuan::rpc::CoroutineRpcClient &client, yuan::rpc::Route route)
@@ -340,7 +341,8 @@ namespace
         yuan::rpc::CallOptions options;
         options.timeout = std::chrono::milliseconds(1);
         options.set_continuation_id(5151);
-        co_return co_await client.call_async<yuan::rpc::JsonText, yuan::rpc::JsonText>(route, yuan::rpc::JsonText{"timeout"}, options);
+        const yuan::rpc::JsonText request{"timeout"};
+        co_return co_await client.call_async<yuan::rpc::JsonText, yuan::rpc::JsonText>(route, request, options);
     }
 
     int test_coroutine_rpc_client()

@@ -5,12 +5,10 @@
 #include "net/connection/connection.h"
 #include "net/connection/tcp_connection.h"
 #include "net/connection/udp_connection.h"
-#include "net/connection/stream_transport.h"
 #include "net/acceptor/udp/udp_instance.h"
 #include "net/runtime/network_runtime.h"
 #include "net/ip_policy.h"
-#include "coroutine/connect_awaitable.h"
-#include "coroutine/stream_io_awaitable.h"
+#include "coroutine/io_awaitable.h"
 #include "coroutine/io_result.h"
 #include "net/socket/socket.h"
 #include "net/socket/inet_address.h"
@@ -438,7 +436,7 @@ namespace yuan::net::socks5
 
     void Socks5Server::serve()
     {
-        auto *runtime = listener_.runtime();
+        auto runtime = listener_.runtime();
 
         if (runtime && config_.idle_timeout_ms > 0) {
             idle_sweep_timer_ = runtime->schedule_periodic(
@@ -462,7 +460,7 @@ namespace yuan::net::socks5
         }
 
         auto accept_loop = [this]() -> coroutine::Task<void> {
-            auto *acceptor_runtime = listener_.runtime();
+            auto acceptor_runtime = listener_.runtime();
             auto acceptor = listener_.acceptor();
             if (!acceptor_runtime || !acceptor) {
                 co_return;
@@ -475,7 +473,7 @@ namespace yuan::net::socks5
                     break;
                 }
 
-                auto *event_loop = rv.event_loop();
+                auto event_loop = rv.event_loop();
                 if (!event_loop) {
                     conn->close();
                     continue;
@@ -549,7 +547,7 @@ namespace yuan::net::socks5
             }
         };
 
-        if (owned_runtime_ && owned_runtime_->event_loop()) {
+        if (owned_runtime_) {
             owned_runtime_->dispatch(close_listener_and_timers);
         } else {
             close_listener_and_timers();
@@ -908,12 +906,7 @@ namespace yuan::net::socks5
             bridge->client_conn = client_conn;
             bridge->remote_conn = remote_conn;
 
-            rv.register_connection(remote_conn, make_non_owning_handler(&bridge->remote_handler));
-            if (auto stream = std::dynamic_pointer_cast<StreamTransport>(remote_conn)) {
-                if (auto *channel = stream->stream_channel()) {
-                    rv.update_channel(channel);
-                }
-            }
+            remote_conn->set_connection_handler(std::shared_ptr<ConnectionHandler>(bridge, &bridge->remote_handler));
 
             session.set_remote_connection(remote_conn);
             session.set_state(Socks5Session::State::established);
@@ -934,7 +927,7 @@ namespace yuan::net::socks5
             LOG_INFO("socks5 server: session established -> {}:{}",
                      session.target_host(), session.target_port());
 
-            client_conn->set_connection_handler(make_aliasing_handler(bridge, &bridge->client_handler));
+            client_conn->set_connection_handler(std::shared_ptr<ConnectionHandler>(bridge, &bridge->client_handler));
 
             auto on_relay_close = [bridge](const std::string &reason) {
                 bridge->note_close_reason(reason);
@@ -1029,37 +1022,39 @@ namespace yuan::net::socks5
                 }
             }
 
-            auto udp_sock = std::make_unique<Socket>("", 0, true);
-            udp_sock->set_none_block(true);
-            if (!udp_sock->valid()) {
+            Socket udp_sock("", 0, true);
+            udp_sock.set_non_blocking(true);
+            if (!udp_sock.valid()) {
                 LOG_ERROR("socks5 server: failed to create UDP socket for associate");
                 send_reply(client_conn, ReplyCode::general_failure);
                 ctx.close();
                 co_return;
             }
 
-            udp_sock->set_reuse(true);
-            if (!udp_sock->bind()) {
+            udp_sock.set_reuse(true);
+            if (!udp_sock.bind()) {
                 LOG_ERROR("socks5 server: failed to bind UDP socket for associate");
                 send_reply(client_conn, ReplyCode::general_failure);
                 ctx.close();
                 co_return;
             }
 
-            auto *runtime = listener_.runtime();
-            auto udp_acceptor = std::unique_ptr<DatagramAcceptor>(create_datagram_acceptor(udp_sock.release(), *runtime));
-            if (!udp_acceptor->listen()) {
+            InetAddress local_addr = udp_sock.local_address();
+
+            auto runtime = listener_.runtime();
+            auto udp_acceptor = create_datagram_acceptor(std::move(udp_sock), *runtime);
+            if (!udp_acceptor || !udp_acceptor->listen()) {
                 LOG_ERROR("socks5 server: failed to listen on UDP socket for associate");
                 send_reply(client_conn, ReplyCode::general_failure);
                 ctx.close();
                 co_return;
             }
 
-            runtime->register_acceptor(udp_acceptor, make_non_owning_handler(&udp_relay_handler_), udp_acceptor->endpoint_channel());
+            runtime->register_acceptor(*udp_acceptor, std::shared_ptr<ConnectionHandler>(&udp_relay_handler_, [](ConnectionHandler *) {}));
 
             auto assoc = std::make_unique<UdpAssociation>();
             assoc->client_conn = client_conn;
-            assoc->udp_endpoint = udp_acceptor ? &*udp_acceptor : nullptr;
+            assoc->udp_endpoint = udp_acceptor.get();
             assoc->udp_acceptor = std::move(udp_acceptor);
             assoc->idle_timer.reset();
             assoc->client_ip = client_ip;
@@ -1073,7 +1068,6 @@ namespace yuan::net::socks5
             session.set_state(Socks5Session::State::udp_associate);
             fire_state_change(Socks5Session::State::request, Socks5Session::State::udp_associate, "udp_associate_started");
 
-            InetAddress local_addr = udp_sock->get_local_address();
             std::string bind_ip = local_addr.get_ip().empty() ? "0.0.0.0" : local_addr.get_ip();
             int bind_port = local_addr.get_port();
             send_reply(client_conn, ReplyCode::succeeded,
@@ -1208,7 +1202,7 @@ namespace yuan::net::socks5
             return;
         }
 
-        auto *endpoint = udp_conn->datagram_instance()->acceptor();
+        auto *endpoint = udp_conn->datagram_instance()->endpoint();
         if (!endpoint) {
             return;
         }
@@ -1315,7 +1309,7 @@ namespace yuan::net::socks5
 
         if (assoc->idle_timer && config_.udp_idle_timeout_ms > 0) {
             assoc->idle_timer.cancel();
-            auto *runtime = listener_.runtime();
+            auto runtime = listener_.runtime();
             if (runtime) {
                 std::weak_ptr<Connection> client_conn_weak = assoc->client_conn;
                 assoc->idle_timer = runtime->schedule(
@@ -1367,7 +1361,7 @@ namespace yuan::net::socks5
 
         if (assoc->idle_timer && config_.udp_idle_timeout_ms > 0) {
             assoc->idle_timer.cancel();
-            auto *runtime = listener_.runtime();
+            auto runtime = listener_.runtime();
             if (runtime) {
                 std::weak_ptr<Connection> client_conn_weak = assoc->client_conn;
                 assoc->idle_timer = runtime->schedule(

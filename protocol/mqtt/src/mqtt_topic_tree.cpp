@@ -1,5 +1,4 @@
 #include "mqtt_topic_tree.h"
-#include "base/owner_ptr.h"
 #include <algorithm>
 
 namespace yuan::net::mqtt
@@ -25,11 +24,11 @@ namespace yuan::net::mqtt
             if (level == "+") {
                 if (!node->single_level_wildcard)
                     node->single_level_wildcard = std::make_unique<Node>();
-                node = yuan::base::owner_ptr(node->single_level_wildcard);
+                node = (node->single_level_wildcard).get();
             } else if (level == "#") {
                 if (!node->multi_level_wildcard)
                     node->multi_level_wildcard = std::make_unique<Node>();
-                node = yuan::base::owner_ptr(node->multi_level_wildcard);
+                node = (node->multi_level_wildcard).get();
             } else {
                 auto it = node->children.find(level);
                 if (it == node->children.end())
@@ -72,11 +71,11 @@ namespace yuan::net::mqtt
             if (level == "+") {
                 if (!node->single_level_wildcard)
                     return false;
-                node = yuan::base::owner_ptr(node->single_level_wildcard);
+                node = (node->single_level_wildcard).get();
             } else if (level == "#") {
                 if (!node->multi_level_wildcard)
                     return false;
-                node = yuan::base::owner_ptr(node->multi_level_wildcard);
+                node = (node->multi_level_wildcard).get();
             } else {
                 auto it = node->children.find(level);
                 if (it == node->children.end())
@@ -165,12 +164,12 @@ namespace yuan::net::mqtt
 
             if (node->multi_level_wildcard) {
                 std::string child_path = path.empty() ? "#" : path + "/#";
-                stack.emplace_back(yuan::base::owner_ptr(node->multi_level_wildcard), std::move(child_path));
+                stack.emplace_back((node->multi_level_wildcard).get(), std::move(child_path));
             }
 
             if (node->single_level_wildcard) {
                 std::string child_path = path.empty() ? "+" : path + "/+";
-                stack.emplace_back(yuan::base::owner_ptr(node->single_level_wildcard), std::move(child_path));
+                stack.emplace_back((node->single_level_wildcard).get(), std::move(child_path));
             }
         }
 
@@ -196,10 +195,10 @@ namespace yuan::net::mqtt
                 stack.push_back(&pair.second);
 
             if (node->single_level_wildcard)
-                stack.push_back(yuan::base::owner_ptr(node->single_level_wildcard));
+                stack.push_back((node->single_level_wildcard).get());
 
             if (node->multi_level_wildcard)
-                stack.push_back(yuan::base::owner_ptr(node->multi_level_wildcard));
+                stack.push_back((node->multi_level_wildcard).get());
         }
     }
 
@@ -286,4 +285,3 @@ namespace yuan::net::mqtt
         return filter.substr(second_slash + 1);
     }
 }
-#include "base/owner_ptr.h"

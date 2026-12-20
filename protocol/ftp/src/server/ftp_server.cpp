@@ -1,16 +1,12 @@
 #include "server/ftp_server.h"
 #include "coroutine/io_result.h"
-#include "coroutine/stream_io_awaitable.h"
-#include "coroutine/connect_awaitable.h"
+#include "coroutine/io_awaitable.h"
 #include "net/connection/connection.h"
-#include "net/connection/stream_transport.h"
-#include "net/channel/channel.h"
 #include "server/server_session.h"
 #include "server/command.h"
 #include "server/command_support.h"
 #include "server/context.h"
 #include "common/def.h"
-#include "base/owner_ptr.h"
 
 #include "logger.h"
 #include <memory>
@@ -84,7 +80,7 @@ namespace yuan::net::ftp
         auto session = std::make_unique<ServerFtpSession>(conn, this, false, true);
         {
             std::lock_guard<std::mutex> lock(sessions_mutex_);
-            active_sessions_.insert(yuan::base::owner_ptr(session));
+            active_sessions_.insert((session).get());
         }
 
         ctx.append_output("220 Welcome to FTP server.\r\n");
@@ -109,7 +105,7 @@ namespace yuan::net::ftp
                     continue;
                 }
 
-                const auto &res = command->execute(yuan::base::owner_ptr(session), item.args_);
+                const auto &res = command->execute((session).get(), item.args_);
                 LOG_DEBUG("ftp server response code={} body={}", static_cast<int>(res.code_), res.body_);
                 if (res.code_ == FtpResponseCode::invalid) {
                     continue;
@@ -149,8 +145,8 @@ namespace yuan::net::ftp
         }
 
     done:
-        return_passive_port(yuan::base::owner_ptr(session));
-        on_session_closed(yuan::base::owner_ptr(session));
+        return_passive_port((session).get());
+        on_session_closed((session).get());
         session->detach_async();
         co_return;
     }
@@ -171,19 +167,6 @@ namespace yuan::net::ftp
         }
 
         net::AsyncConnectionContext data_ctx(connect_result.connection, rv);
-
-        if (auto stream = std::dynamic_pointer_cast<StreamTransport>(connect_result.connection)) {
-            if (auto *channel = stream->stream_channel()) {
-                if (file_info->mode_ == StreamMode::Receiver) {
-                    channel->disable_write();
-                    channel->enable_read();
-                } else {
-                    channel->disable_read();
-                    channel->enable_write();
-                }
-                rv.update_channel(channel);
-            }
-        }
 
         bool transfer_ok = false;
 
@@ -266,19 +249,6 @@ namespace yuan::net::ftp
 
         net::AsyncConnectionContext data_ctx(data_conn, rv);
 
-        if (auto stream = std::dynamic_pointer_cast<StreamTransport>(data_conn)) {
-            if (auto *channel = stream->stream_channel()) {
-                if (file_info->mode_ == StreamMode::Receiver) {
-                    channel->disable_write();
-                    channel->enable_read();
-                } else {
-                    channel->disable_read();
-                    channel->enable_write();
-                }
-                rv.update_channel(channel);
-            }
-        }
-
         bool transfer_ok = false;
 
         if (file_info->mode_ == StreamMode::Sender) {
@@ -348,7 +318,7 @@ namespace yuan::net::ftp
         return listener_.is_listening();
     }
 
-    NetworkRuntime *FtpServer::get_runtime()
+    NonOwningPtr<NetworkRuntime> FtpServer::get_runtime()
     {
         return listener_.runtime();
     }

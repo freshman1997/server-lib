@@ -1,5 +1,5 @@
 #include "authorization.h"
-#include "base/utils/base64.h"
+#include "base/encoding/base64.h"
 #include "header_util.h"
 #include <cstring>
 #include <cctype>

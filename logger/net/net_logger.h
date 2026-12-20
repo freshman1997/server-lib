@@ -47,7 +47,7 @@ protected:
 
 private:
     LogConfig config_;
-    std::unique_ptr<Impl> connection_impl_;
+    std::shared_ptr<Impl> connection_impl_;
     mutable std::mutex conn_mutex_;
 };
 

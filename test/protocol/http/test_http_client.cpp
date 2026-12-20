@@ -2,7 +2,7 @@
 #include "base/time.h"
 #include "content/types.h"
 #include "content_type.h"
-#include "coroutine/sync_wait.h"
+#include "core/coroutine_test_helper.h"
 #include "header_key.h"
 #include "http_client.h"
 #include "request.h"
@@ -51,7 +51,7 @@ int handle_response(yuan::net::http::HttpResponse *resp)
                   << ", length: " << resp->get_body_length() << std::endl;
 
         auto attachment = std::make_shared<net::http::AttachmentInfo>();
-        attachment->tmp_file_name_ = "___tmp___" + std::to_string(base::time::get_tick_count()) + ".tmp";
+        attachment->tmp_file_name_ = "___tmp___" + std::to_string(base::time::steady_now_ms()) + ".tmp";
         attachment->origin_file_name_ = resp->get_original_file_name();
 
         const auto content_type = resp->get_header(net::http::http_header_key::content_type);
@@ -152,7 +152,7 @@ int main()
     }
 
     net::NetworkRuntime runtime;
-    auto result = yuan::coroutine::sync_wait(runtime.runtime_view(), client->connect_async(runtime.runtime_view(), [](net::http::HttpRequest *req) {
+    auto result = yuan::test::run_task(runtime.runtime_view(), client->connect_async(runtime.runtime_view(), [](net::http::HttpRequest *req) {
         req->set_raw_url("/p/CDN/x5client-trunk-pc/x5client-latest.zip");
         req->add_header("Connection", "close");
         req->add_header("Host", "192.168.1.71:5244");

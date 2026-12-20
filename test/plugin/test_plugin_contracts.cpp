@@ -1,13 +1,13 @@
 #include "plugin_service_registry_adapter.h"
 #include "plugin_service_catalog.h"
 #include "plugin_resource_guard.h"
-#include "application.h"
+#include "app/application.h"
 #include "plugin_host_service.h"
 #include "plugin/plugin_context.h"
 #include "plugin/extension_point_registry.h"
-#include "service.h"
-#include "service_registry.h"
-#include "eventbus/event_bus.h"
+#include "app/service.h"
+#include "app/service_registry.h"
+#include "base/eventbus/event_bus.h"
 
 #include <filesystem>
 #include <chrono>
@@ -36,8 +36,9 @@ namespace
         {
             return true;
         }
-        void start() override
+        bool start() override
         {
+            return true;
         }
         bool stop() override
         {
@@ -189,29 +190,23 @@ namespace
         yuan::app::ServiceRegistry registry;
         auto service = std::make_shared<DummyAppService>();
 
-        const bool registered = registry.register_typed_service<DummyAppService>(
-            "http",
-            service,
-            "host.http",
-            2);
-        if (!registered) {
-            std::cerr << "service_valid=" << static_cast<bool>(service)
-                      << " name=http version=2\n";
-        }
+        yuan::app::ServiceDescriptor http_desc;
+        http_desc.name = "http";
+        http_desc.type_name = "host.http";
+        const bool registered = registry.register_service(http_desc, service);
         require(registered,
-                "typed host service registration should succeed");
+                "host service registration should succeed");
 
         const auto descriptors = registry.list_descriptors();
         require(descriptors.size() == 1, "host service descriptor list should contain the registered service");
         const auto &descriptor = descriptors.front();
-        require(descriptor.contract_id == "host.http", "host service contract id should be preserved");
-        require(descriptor.contract_version == 2, "host service contract version should be preserved");
-        require(!descriptor.type_name.empty(), "host service type name should be populated");
+        require(descriptor.name == "http", "host service name should be preserved");
+        require(descriptor.type_name == "host.http", "host service type name should be preserved");
         require(static_cast<bool>(registry.find_service_as<DummyAppService>("http")),
                 "typed host service lookup should resolve the registered type");
 
         auto shared_registry = std::make_shared<yuan::app::ServiceRegistry>();
-        require(shared_registry->register_typed_service<DummyAppService>("http", service, "host.http", 2),
+        require(shared_registry->register_service(http_desc, service),
                 "shared registry registration should succeed");
 
         yuan::app::PluginServiceCatalog catalog(shared_registry);
@@ -219,32 +214,38 @@ namespace
         require(host_services.size() == 1,
                 "plugin-facing host service catalog should expose registered descriptors");
         const auto &host_descriptor = host_services.front();
-        require(host_descriptor.contract_id == "host.http",
-                "plugin-facing catalog should use registry contract ids");
-        require(host_descriptor.contract_version == 2,
-                "plugin-facing catalog should use registry contract versions");
-        require(static_cast<bool>(catalog.get_service_as<DummyAppService>("http")),
-                "plugin-facing typed host lookup should resolve the registered type");
+        require(host_descriptor.name == "http",
+                "plugin-facing catalog should expose service name");
+        require(host_descriptor.type_name == "host.http",
+                "plugin-facing catalog should expose service type name");
+        auto resolved = catalog.get_service_as<yuan::app::Service>("http");
+        require(static_cast<bool>(std::dynamic_pointer_cast<DummyAppService>(resolved)),
+                "plugin-facing host lookup should resolve the registered service");
     }
 
     void test_application_service_contracts()
     {
         yuan::app::RuntimeContext context;
-        context.app_name = "contract-test";
+        context.config.app_name = "contract-test";
 
         yuan::app::Application application(context);
         auto service = std::make_shared<DummyAppService>();
-        require(application.add_typed_service<DummyAppService>("dns", service, "host.dns", 4),
-                "application typed service registration should succeed");
+        yuan::app::ServiceDescriptor dns_desc;
+        dns_desc.name = "dns";
+        dns_desc.type_name = "host.dns";
+        require(application.add_service(dns_desc, service),
+                "application service registration should succeed");
         require(application.services().size() == 1,
                 "application should retain one service entry");
-        require(application.services().front().descriptor.contract_id == "host.dns",
-                "application service entry should preserve contract id");
-        require(application.services().front().descriptor.contract_version == 4,
-                "application service entry should preserve contract version");
-        require(application.context().service_registry != nullptr,
-                "application should materialize a service registry on registration");
-        require(static_cast<bool>(application.context().service_registry->find_service_as<DummyAppService>("dns")),
+        require(application.services().front().descriptor.name == "dns",
+                "application service entry should preserve name");
+        require(application.services().front().descriptor.type_name == "host.dns",
+                "application service entry should preserve type name");
+        require(application.init(),
+                "application init should materialize service registry and initialize services");
+        require(application.context().services.service_registry != nullptr,
+                "application should materialize a service registry on init");
+        require(static_cast<bool>(application.context().services.service_registry->find_service_as<DummyAppService>("dns")),
                 "application service registry should resolve typed services");
     }
 
@@ -518,11 +519,11 @@ namespace
         require(!plugin_root.empty(), "example plugin root should be discoverable");
 
         yuan::app::RuntimeContext runtime_context;
-        runtime_context.app_name = "lua-smoke";
-        runtime_context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        runtime_context.config.app_name = "lua-smoke";
+        runtime_context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::PluginHostService host(plugin_root.string());
-        host.set_runtime_context(runtime_context);
+        host.on_attach(runtime_context);
 
         require(host.init(), "plugin host init should register script modules");
         host.start();
@@ -539,11 +540,11 @@ namespace
         require(!plugin_root.empty(), "example plugin root should be discoverable");
 
         yuan::app::RuntimeContext runtime_context;
-        runtime_context.app_name = "ts-smoke";
-        runtime_context.event_bus = std::make_shared<yuan::eventbus::EventBus>();
+        runtime_context.config.app_name = "ts-smoke";
+        runtime_context.services.event_bus = std::make_shared<yuan::eventbus::EventBus>();
 
         yuan::app::PluginHostService host(plugin_root.string());
-        host.set_runtime_context(runtime_context);
+        host.on_attach(runtime_context);
 
         require(host.init(), "plugin host init should register script modules");
         host.start();

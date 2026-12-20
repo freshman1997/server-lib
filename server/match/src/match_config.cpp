@@ -3,6 +3,12 @@
 
 namespace match
 {
+    MatchConfig &MatchConfig::instance()
+    {
+        static MatchConfig config;
+        return config;
+    }
+
     MatchConfig::MatchConfig()
         : valid_(false)
         , match_interval_ms_(1000)

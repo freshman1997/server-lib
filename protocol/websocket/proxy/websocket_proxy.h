@@ -6,6 +6,7 @@
 #include "net/async/async_connection_context.h"
 #include "net/async/async_client_session.h"
 #include "coroutine/task.h"
+#include "coroutine/completion_event.h"
 
 #include <atomic>
 #include <memory>
@@ -38,7 +39,7 @@ namespace yuan::net::websocket
         uint64_t backend_handshake_failures = 0;
     };
 
-    class WebSocketProxy
+    class WebSocketProxy : public std::enable_shared_from_this<WebSocketProxy>
     {
     public:
         using Ptr = std::shared_ptr<WebSocketProxy>;
@@ -105,13 +106,14 @@ namespace yuan::net::websocket
 
         std::atomic<bool> closed{ false };
         std::atomic<int> active_count{ 2 };
-        WebSocketProxy *owner = nullptr;
+        std::shared_ptr<WebSocketProxy> owner;
+        coroutine::CompletionEvent first_direction_done;
 
         ProxySharedState(net::AsyncConnectionContext &&cctx,
                          net::AsyncConnectionContext &&bctx,
                          WebSocketConfigManager *server_cfg,
                          WebSocketConfigManager *client_cfg,
-                         WebSocketProxy *proxy_owner)
+                          std::shared_ptr<WebSocketProxy> proxy_owner)
             : client_ctx(std::move(cctx)), backend_ctx(std::move(bctx)), client_ws(WebSocketConnection::WorkMode::server_), backend_ws(WebSocketConnection::WorkMode::client_), owner(proxy_owner)
         {
             client_ws.bind_connection(client_ctx.connection());

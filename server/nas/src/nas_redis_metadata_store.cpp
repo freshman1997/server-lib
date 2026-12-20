@@ -1,18 +1,10 @@
 #include "nas/nas_redis_metadata_store.h"
 
-#include "option.h"
-#include "redis_client.h"
-#include "redis_value.h"
-#include "value/array_value.h"
-#include "value/int_value.h"
-#include "value/map_value.h"
-#include "value/status_value.h"
-#include "value/string_value.h"
-
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
+#include <cstdint>
 #include <nlohmann/json.hpp>
 #include <unordered_map>
 #include <utility>
@@ -21,73 +13,61 @@ namespace yuan::server::nas
 {
     namespace
     {
-        bool redis_error(const std::shared_ptr<yuan::redis::RedisValue> &value)
+        using RedisResult = yuan::redis::RedisResult<yuan::redis::RedisValue>;
+
+        bool redis_error(const RedisResult &result)
         {
-            return !value || value->get_type() == yuan::redis::resp_error;
+            return !result || result.value().is_error();
         }
 
-        bool redis_ok(const std::shared_ptr<yuan::redis::RedisValue> &value)
+        bool redis_ok(const RedisResult &result)
         {
-            if (redis_error(value)) {
-                return false;
-            }
-
-            if (auto status = value->as<yuan::redis::StatusValue>()) {
-                return status->is_ok();
-            }
-
-            return true;
+            return !redis_error(result);
         }
 
-        std::optional<std::string> redis_string(const std::shared_ptr<yuan::redis::RedisValue> &value)
+        std::optional<std::string> redis_string(const RedisResult &result)
         {
-            if (redis_error(value) || value->get_type() == 0) {
+            if (redis_error(result) || result.value().is_null()) {
                 return std::nullopt;
             }
-
-            if (auto str = value->as<yuan::redis::StringValue>()) {
-                return str->get_value();
-            }
-            
-            return value->to_string();
+            return result.value().is_string()
+                       ? std::optional<std::string>(result.value().as_string())
+                       : std::optional<std::string>(result.value().to_string());
         }
 
-        std::unordered_map<std::string, std::string> redis_hash(const std::shared_ptr<yuan::redis::RedisValue> &value)
+        std::unordered_map<std::string, std::string> redis_hash(const RedisResult &result)
         {
             std::unordered_map<std::string, std::string> out;
-            if (redis_error(value)) {
+            if (redis_error(result)) {
                 return out;
             }
 
-            if (auto map = value->as<yuan::redis::MapValue>()) {
-                for (const auto &[k, v] : map->get_map_value()) {
-                    out[k] = v ? v->to_string() : "";
+            if (const auto *map = result.value().as_map()) {
+                for (const auto &[k, v] : *map) {
+                    out[k.to_string()] = v.to_string();
                 }
                 return out;
             }
 
-            if (auto arr = value->as<yuan::redis::ArrayValue>()) {
-                const auto &values = arr->get_values();
-                for (std::size_t i = 0; i + 1 < values.size(); i += 2) {
-                    out[values[i] ? values[i]->to_string() : ""] = values[i + 1] ? values[i + 1]->to_string() : "";
+            if (const auto *array = result.value().as_array()) {
+                for (std::size_t i = 0; i + 1 < array->size(); i += 2) {
+                    out[(*array)[i].to_string()] = (*array)[i + 1].to_string();
                 }
             }
 
             return out;
         }
 
-        std::vector<std::string> redis_string_array(const std::shared_ptr<yuan::redis::RedisValue> &value)
+        std::vector<std::string> redis_string_array(const RedisResult &result)
         {
             std::vector<std::string> out;
-            if (redis_error(value)) {
+            if (redis_error(result)) {
                 return out;
             }
 
-            if (auto arr = value->as<yuan::redis::ArrayValue>()) {
-                for (const auto &item : arr->get_values()) {
-                    if (item) {
-                        out.push_back(item->to_string());
-                    }
+            if (const auto *array = result.value().as_array()) {
+                for (const auto &item : *array) {
+                    out.push_back(item.to_string());
                 }
             }
 
@@ -127,32 +107,32 @@ namespace yuan::server::nas
     {
     }
 
-    NasRedisMetadataStore::NasRedisMetadataStore(NasRedisConfig config, std::shared_ptr<yuan::redis::RedisClient> client)
+    NasRedisMetadataStore::NasRedisMetadataStore(NasRedisConfig config, std::shared_ptr<yuan::redis::SyncRedisClient> client)
         : config_(std::move(config)), client_(std::move(client))
     {
     }
 
     bool NasRedisMetadataStore::init()
     {
-        if (client_ && client_->is_connected()) {
+        if (client_ && client_->connected()) {
             return true;
         }
 
-        yuan::redis::Option opt;
-        opt.host_ = config_.host;
-        opt.port_ = config_.port;
-        opt.password_ = config_.password;
-        opt.db_ = config_.db;
-        opt.name_ = "nas_metadata";
+        yuan::redis::RedisOptions options;
+        options.host = config_.host;
+        options.port = static_cast<std::uint16_t>(config_.port);
+        options.password = config_.password;
+        options.database = config_.db;
+        options.name = "nas_metadata";
 
-        client_ = std::make_shared<yuan::redis::RedisClient>(opt);
+        client_ = std::make_shared<yuan::redis::SyncRedisClient>(std::move(options));
         auto ping = client_->ping();
-        return !redis_error(ping) && client_->is_connected();
+        return !redis_error(ping) && client_->connected();
     }
 
     bool NasRedisMetadataStore::available() const
     {
-        return client_ && client_->is_connected();
+        return client_ && client_->connected();
     }
 
     std::optional<NasUser> NasRedisMetadataStore::find_user_by_name(std::string_view username) const
@@ -283,7 +263,7 @@ namespace yuan::server::nas
         if (!available() || share_id.empty() || subject.empty()) {
             return false;
         }
-        return !redis_error(client_->hdel(acl_key(share_id), { std::string(subject) }));
+        return !redis_error(client_->execute("HDEL", {acl_key(share_id), std::string(subject)}));
     }
 
     std::unordered_map<std::string, std::string> NasRedisMetadataStore::dead_properties(std::string_view share_id,
@@ -313,7 +293,7 @@ namespace yuan::server::nas
         if (!available() || share_id.empty() || name.empty()) {
             return false;
         }
-        return !redis_error(client_->hdel(dead_property_key(share_id, path), { std::string(name) }));
+        return !redis_error(client_->execute("HDEL", {dead_property_key(share_id, path), std::string(name)}));
     }
 
     bool NasRedisMetadataStore::upsert_webdav_lock(const NasWebDavLockRecord &lock)
@@ -344,7 +324,7 @@ namespace yuan::server::nas
             return false;
         }
 
-        auto set_res = client_->set(lock_guard_key(lock.token), "1", 60, 1);
+        auto set_res = client_->execute("SET", {lock_guard_key(lock.token), "1", "EX", "60", "NX"});
         auto set_text = redis_string(set_res);
         if (!set_text || *set_text != "OK") {
             return false;
@@ -473,7 +453,8 @@ namespace yuan::server::nas
             return out;
         }
         const auto start = -static_cast<std::int64_t>(limit);
-        for (const auto &text : redis_string_array(client_->lrange(key("audit"), start, -1))) {
+        for (const auto &text : redis_string_array(client_->execute(
+                "LRANGE", {key("audit"), std::to_string(start), "-1"}))) {
             if (auto event = audit_from_json(text)) {
                 out.push_back(std::move(*event));
             }

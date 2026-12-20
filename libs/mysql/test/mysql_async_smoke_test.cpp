@@ -2,7 +2,6 @@
 
 #include "mysql_smoke_options.h"
 
-#include "coroutine/sync_wait.h"
 #include "event/event_loop.h"
 #include "net/poller/select_poller.h"
 #include "timer/wheel_timer_manager.h"
@@ -42,9 +41,21 @@ int main(int argc, char **argv)
         yuan::net::EventLoop loop(&poller, &timer_manager);
         yuan::coroutine::RuntimeView runtime(&loop, &timer_manager);
 
-        const auto task_result = yuan::coroutine::sync_wait(
-            runtime,
-            run_async_smoke(runtime, yuan::mysql::test::parse_connection_options(argc, argv)));
+        yuan::coroutine::TaskResult<int> task_result;
+        auto task = run_async_smoke(runtime, yuan::mysql::test::parse_connection_options(argc, argv));
+        auto driver = [&]() -> yuan::coroutine::Task<void> {
+            co_await runtime.schedule();
+            try {
+                task_result.value = co_await task;
+            } catch (...) {
+                task_result.error = std::current_exception();
+            }
+            task_result.completed = true;
+            loop.quit();
+        };
+        auto driver_task = driver();
+        driver_task.resume();
+        loop.loop();
         if (!task_result || !task_result.value) {
             if (task_result.error) {
                 std::rethrow_exception(task_result.error);

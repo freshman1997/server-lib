@@ -6,7 +6,7 @@
 #include "protocol/ssh_constants.h"
 #include "protocol/ssh_structures.h"
 #include "ssh_channel_handler.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "coroutine/runtime_view.h"
 #include <cstdint>
 #include <functional>

@@ -1,6 +1,6 @@
 #include "plugin/plugin_symbol_solver.h"
 #include <cassert>
-#include "base/utils/string_converter.h"
+#include "base/encoding/string_converter.h"
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <dlfcn.h>

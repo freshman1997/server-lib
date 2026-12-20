@@ -23,23 +23,18 @@ namespace yuan::server
         return true;
     }
 
-    void DnsService::set_runtime_context(const yuan::app::RuntimeContext & context)
+    void DnsService::on_attach(const yuan::app::RuntimeContext & context)
     {
-        host_.set_runtime_context(context);
-        shared_runtime_ = context.shared_runtime;
+        host_.on_attach(context);
+        shared_runtime_ = context.services.shared_runtime;
     }
 
-    yuan::timer::TimerManager *DnsService::resource_usage_timer_manager()
-    {
-        return shared_runtime_ ? shared_runtime_->timer_manager() : nullptr;
-    }
-
-    void DnsService::start()
+    bool DnsService::start()
     {
         if (shared_runtime_) {
-            host_.start_inline([this]() { server_->serve(port_, *shared_runtime_); });
+            return host_.start_inline([this]() { server_->serve(port_, *shared_runtime_); });
         } else {
-            host_.start([this]() { server_->serve(port_); });
+            return host_.start([this]() { server_->serve(port_); });
         }
     }
 

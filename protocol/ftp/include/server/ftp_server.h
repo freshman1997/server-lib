@@ -29,7 +29,7 @@ namespace yuan::net::ftp
 
     public:
         bool is_ok() override;
-        NetworkRuntime *get_runtime() override;
+        NonOwningPtr<NetworkRuntime> get_runtime() override;
         void on_session_closed(FtpSession *session) override;
         void quit() override;
 

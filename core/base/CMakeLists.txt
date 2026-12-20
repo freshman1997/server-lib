@@ -1,14 +1,23 @@
-cmake_minimum_required(VERSION 3.12)
+cmake_minimum_required(VERSION 3.16)
 project(CoreBase)
 
-file(GLOB_RECURSE CORE_BASE_SRC CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+add_library(CoreBase
+    src/encoding/base64.cpp
+    src/encoding/base128.cpp
+    src/encoding/utf.cpp
+    src/encoding/string_converter.cpp
+    src/container/compressed_trie.cpp
+    src/system/resource_usage.cpp
+    src/thread/thread_pool.cpp
+    src/eventbus/event_bus.cpp
+)
 
-add_library(CoreBase ${CORE_BASE_SRC})
 target_compile_features(CoreBase PUBLIC cxx_std_20)
 target_link_libraries(CoreBase PUBLIC Threads::Threads)
-if(WIN32)
-    target_link_libraries(CoreBase PUBLIC iphlpapi psapi)
+if (WIN32)
+    target_link_libraries(CoreBase PUBLIC ws2_32 iphlpapi psapi)
 endif()
+
 target_include_directories(CoreBase PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"

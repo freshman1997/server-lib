@@ -6,4 +6,4 @@ target_compile_features(StunProto PUBLIC cxx_std_20)
 target_include_directories(StunProto PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
-target_link_libraries(StunProto PUBLIC CoreSocket)
+target_link_libraries(StunProto PUBLIC CoreRuntime)

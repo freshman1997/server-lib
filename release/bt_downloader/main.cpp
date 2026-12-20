@@ -1,6 +1,6 @@
-#include "application.h"
+#include "app/application.h"
 #include "bit_torrent/bit_torrent_service.h"
-#include "bootstrap.h"
+#include "app/bootstrap.h"
 #include "http/http_service.h"
 #include "dashboard.h"
 
@@ -215,9 +215,9 @@ int main(int argc, char **argv)
     http_config.enable_ssl = cfg.enable_ssl;
 
     yuan::app::RuntimeContext context;
-    context.app_name = cfg.app_name;
-    context.run_mode = yuan::app::RunMode::single_thread;
-    context.worker_threads = 1;
+    context.config.app_name = cfg.app_name;
+    context.config.run_mode = yuan::app::RunMode::single_thread;
+    context.config.worker_count = 1;
 
     yuan::app::Application application(context);
 
@@ -227,11 +227,7 @@ int main(int argc, char **argv)
         dashboard = std::make_unique<yuan::server::DownloaderDashboard>(service.server(), application.context());
         return dashboard->init();
     });
-    if (!application.add_typed_service<yuan::server::HttpService>(
-            "http",
-            http_service,
-            "server.http",
-            1)) {
+    if (!application.add_service("http", http_service)) {
         std::cerr << "failed to register http service\n";
         return 1;
     }
@@ -252,11 +248,7 @@ int main(int argc, char **argv)
         nat_cfg.enable_utp = cfg.bt_enable_utp;
         bt_service->set_default_nat_config(nat_cfg);
     }
-    if (!application.add_typed_service<yuan::server::BitTorrentService>(
-            "bittorrent",
-            bt_service,
-            "server.bittorrent",
-            1)) {
+    if (!application.add_service("bittorrent", bt_service)) {
         std::cerr << "failed to register bittorrent service\n";
         return 1;
     }

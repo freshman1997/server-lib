@@ -6,11 +6,15 @@ namespace yuan::app
 class PluginHostService;
 }
 
+namespace yuan::net::http
+{
+class HttpServer;
+}
+
 namespace yuan::server
 {
-class HttpService;
-
-bool install_plugin_http_bridge(yuan::app::PluginHostService &plugin_host, HttpService &http_service);
+bool install_plugin_http_bridge(yuan::app::PluginHostService &plugin_host,
+                                yuan::net::http::HttpServer &http_server);
 
 } // namespace yuan::server
 

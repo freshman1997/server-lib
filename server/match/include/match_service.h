@@ -2,7 +2,7 @@
 #define __MATCH_SERVICE_H__
 
 #include "match_server.h"
-#include "service.h"
+#include "app/service.h"
 
 #include <atomic>
 #include <memory>
@@ -19,7 +19,7 @@ public:
     ~MatchService() override;
 
     bool init() override;
-    void start() override;
+    bool start() override;
     bool stop() override;
 
     MatchServer& server();

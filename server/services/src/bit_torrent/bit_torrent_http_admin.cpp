@@ -6,7 +6,7 @@
 #include "peer_wire/peer_connection.h"
 #include "request.h"
 #include "response.h"
-#include "service_registry.h"
+#include "app/service_registry.h"
 #include "sse.h"
 #include "utils.h"
 
@@ -338,7 +338,7 @@ namespace yuan::server
 
                 bt["dht_running"] = bt_service->shared_dht_running();
                 bt["dht_nodes"] = static_cast<int64_t>(bt_service->shared_dht_routing_table_size());
-                if (auto *nat = bt_service->nat_manager()) {
+                if (auto nat = bt_service->nat_manager()) {
                     bt["nat_igd_discovered"] = nat->is_igd_discovered();
                     bt["nat_mapped"] = nat->is_mapped();
                     bt["nat_external_ip"] = nat->get_external_ip();

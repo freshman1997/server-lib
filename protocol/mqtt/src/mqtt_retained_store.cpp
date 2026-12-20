@@ -1,5 +1,5 @@
 #include "mqtt_retained_store.h"
-#include "base/utils/string_util.h"
+#include "base/string/string_util.h"
 #include <algorithm>
 #include <chrono>
 #include <fstream>

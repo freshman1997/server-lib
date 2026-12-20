@@ -1,6 +1,6 @@
 #include "nas/nas.h"
 
-#include "base/utils/base64.h"
+#include "base/encoding/base64.h"
 #include "http/http_service.h"
 
 #ifdef _WIN32

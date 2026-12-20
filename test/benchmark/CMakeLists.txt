@@ -1,14 +1,16 @@
 add_executable(core_runtime_benchmark core_runtime_benchmark.cpp)
-target_link_libraries(core_runtime_benchmark PUBLIC Core App)
+target_link_libraries(core_runtime_benchmark PUBLIC CoreRuntime CoreApp)
 
 add_executable(simple_search_benchmark simple_search_benchmark.cpp)
 target_link_libraries(simple_search_benchmark PUBLIC CoreBase)
 
-add_executable(http_worker_pool_benchmark http_worker_pool_benchmark.cpp)
-target_link_libraries(http_worker_pool_benchmark PUBLIC HttpProto ServerServiceHttp)
+if (TARGET ServerServiceHttp)
+    add_executable(http_worker_pool_benchmark http_worker_pool_benchmark.cpp)
+    target_link_libraries(http_worker_pool_benchmark PUBLIC HttpProto ServerServiceHttp)
+endif()
 
 add_executable(game_benchmark game_benchmark.cpp)
-target_link_libraries(game_benchmark PUBLIC Core App)
+target_link_libraries(game_benchmark PUBLIC CoreRuntime CoreApp)
 if (WIN32)
     target_link_libraries(game_benchmark PRIVATE ws2_32)
 endif()
@@ -48,7 +50,7 @@ elseif (MSVC
     set(YUAN_LIBEVENT_PTHREADS "")
     set(YUAN_LIBEVENT_GENERATED_INCLUDE "${YUAN_LIBEVENT_ROOT}/WIN32-Code/nmake")
 endif()
-if (YUAN_LIBEVENT_EXTRA AND YUAN_LIBEVENT_CORE)
+if (TARGET http_worker_pool_benchmark AND YUAN_LIBEVENT_EXTRA AND YUAN_LIBEVENT_CORE)
     target_compile_definitions(http_worker_pool_benchmark PRIVATE YUAN_BENCH_WITH_LIBEVENT=1)
     target_include_directories(http_worker_pool_benchmark PRIVATE
         "${YUAN_LIBEVENT_ROOT}/include"
@@ -68,7 +70,7 @@ if (EXISTS "${YUAN_LIBUV_ROOT}/build-release/libuv.a")
 elseif (EXISTS "${YUAN_LIBUV_ROOT}/build/libuv.a")
     set(YUAN_LIBUV_LIBRARY "${YUAN_LIBUV_ROOT}/build/libuv.a")
 endif()
-if (YUAN_LIBUV_LIBRARY)
+if (TARGET http_worker_pool_benchmark AND YUAN_LIBUV_LIBRARY)
     target_compile_definitions(http_worker_pool_benchmark PRIVATE YUAN_BENCH_WITH_LIBUV=1)
     target_include_directories(http_worker_pool_benchmark PRIVATE "${YUAN_LIBUV_ROOT}/include")
     target_link_libraries(http_worker_pool_benchmark PRIVATE "${YUAN_LIBUV_LIBRARY}")
@@ -80,7 +82,7 @@ if (YUAN_LIBUV_LIBRARY)
 endif()
 
 set(YUAN_LIBEV_ROOT "${YUAN_NETWORK_REPOS_ROOT}/libev")
-if (EXISTS "${YUAN_LIBEV_ROOT}/ev.h" AND EXISTS "${YUAN_LIBEV_ROOT}/ev.c")
+if (TARGET http_worker_pool_benchmark AND EXISTS "${YUAN_LIBEV_ROOT}/ev.h" AND EXISTS "${YUAN_LIBEV_ROOT}/ev.c")
     target_compile_definitions(http_worker_pool_benchmark PRIVATE YUAN_BENCH_WITH_LIBEV=1)
     target_include_directories(http_worker_pool_benchmark PRIVATE "${YUAN_LIBEV_ROOT}")
     target_compile_definitions(http_worker_pool_benchmark PRIVATE EV_STANDALONE=1)
@@ -110,7 +112,7 @@ if (YUAN_BENCH_ENABLE_LIBHV)
         set(YUAN_LIBHV_LIBRARY "${YUAN_LIBHV_ROOT}/lib/libhv.a")
     endif()
 endif()
-if (YUAN_BENCH_ENABLE_LIBHV AND YUAN_LIBHV_LIBRARY)
+if (TARGET http_worker_pool_benchmark AND YUAN_BENCH_ENABLE_LIBHV AND YUAN_LIBHV_LIBRARY)
     target_compile_definitions(http_worker_pool_benchmark PRIVATE YUAN_BENCH_WITH_LIBHV=1)
     target_include_directories(http_worker_pool_benchmark PRIVATE
         "${YUAN_LIBHV_ROOT}"
@@ -143,14 +145,23 @@ else()
 endif()
 option(YUAN_BENCH_ENABLE_WORKFLOW "Enable workflow benchmark implementation" ${YUAN_BENCH_ENABLE_WORKFLOW_DEFAULT})
 
-set(YUAN_WORKFLOW_ROOT "${YUAN_NETWORK_REPOS_ROOT}/workflow")
-if (YUAN_BENCH_ENABLE_WORKFLOW
-    AND EXISTS "${YUAN_WORKFLOW_ROOT}/_lib/libworkflow.so"
+set(YUAN_WORKFLOW_ROOT "${YUAN_NETWORK_REPOS_ROOT}/workflow" CACHE PATH
+    "Workflow checkout with built libraries for the HTTP benchmark")
+if (TARGET http_worker_pool_benchmark AND YUAN_BENCH_ENABLE_WORKFLOW
     AND EXISTS "${YUAN_WORKFLOW_ROOT}/_include/workflow/WFHttpServer.h")
-    target_compile_definitions(http_worker_pool_benchmark PRIVATE YUAN_BENCH_WITH_WORKFLOW=1)
-    target_include_directories(http_worker_pool_benchmark PRIVATE "${YUAN_WORKFLOW_ROOT}/_include")
-    target_link_libraries(http_worker_pool_benchmark PRIVATE
-        "${YUAN_WORKFLOW_ROOT}/_lib/libworkflow.so")
-    set_property(TARGET http_worker_pool_benchmark APPEND PROPERTY
-        BUILD_RPATH "${YUAN_WORKFLOW_ROOT}/_lib")
+    if (WIN32 AND MINGW AND EXISTS "${YUAN_WORKFLOW_ROOT}/_lib/libworkflow.a")
+        find_package(OpenSSL REQUIRED)
+        target_link_libraries(http_worker_pool_benchmark PRIVATE
+            "${YUAN_WORKFLOW_ROOT}/_lib/libworkflow.a" OpenSSL::SSL OpenSSL::Crypto ws2_32 mswsock crypt32)
+        set(YUAN_WORKFLOW_FOUND ON)
+    elseif (UNIX AND EXISTS "${YUAN_WORKFLOW_ROOT}/_lib/libworkflow.so")
+        target_link_libraries(http_worker_pool_benchmark PRIVATE "${YUAN_WORKFLOW_ROOT}/_lib/libworkflow.so")
+        set_property(TARGET http_worker_pool_benchmark APPEND PROPERTY
+            BUILD_RPATH "${YUAN_WORKFLOW_ROOT}/_lib")
+        set(YUAN_WORKFLOW_FOUND ON)
+    endif()
+    if (YUAN_WORKFLOW_FOUND)
+        target_compile_definitions(http_worker_pool_benchmark PRIVATE YUAN_BENCH_WITH_WORKFLOW=1)
+        target_include_directories(http_worker_pool_benchmark SYSTEM PRIVATE "${YUAN_WORKFLOW_ROOT}/_include")
+    endif()
 endif()

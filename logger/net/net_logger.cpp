@@ -1,7 +1,6 @@
 #include "net_logger.h"
-#include "base/owner_ptr.h"
+#include "base/buffer/byte_buffer.h"
 #include "base/time.h"
-#include "buffer/byte_buffer.h"
 #include "formatter.h"
 #include "event/event_loop.h"
 #include "net/connection/connection.h"
@@ -80,7 +79,9 @@ static void ensure_winsock_initialized()
 }
 #endif
 
-class NetLogger::Impl : public yuan::net::ConnectorHandler, public yuan::net::ConnectionHandler
+class NetLogger::Impl : public std::enable_shared_from_this<NetLogger::Impl>,
+                        public yuan::net::ConnectorHandler,
+                        public yuan::net::ConnectionHandler
 {
 public:
     explicit Impl(const LogConfig& cfg)
@@ -96,6 +97,8 @@ public:
     {
         stop_runtime();
     }
+
+    void stop_runtime();
 
     bool connect();
     void disconnect();
@@ -113,7 +116,6 @@ public:
 
 private:
     void start_runtime();
-    void stop_runtime();
     bool schedule_connect_locked();
     bool schedule_reconnect_locked();
     void cancel_reconnect_timer_locked();
@@ -130,9 +132,9 @@ private:
     std::deque<std::string> pending_messages_;
     std::shared_ptr<yuan::net::TcpConnector> connector_;
     std::shared_ptr<yuan::net::Connection> connection_;
-    yuan::net::Poller* poller_ = nullptr;
-    yuan::timer::WheelTimerManager* timer_manager_ = nullptr;
-    yuan::net::EventLoop* loop_ = nullptr;
+    std::unique_ptr<yuan::net::Poller> poller_;
+    std::unique_ptr<yuan::timer::WheelTimerManager> timer_manager_;
+    std::unique_ptr<yuan::net::EventLoop> loop_;
     std::thread loop_thread_;
     bool runtime_started_ = false;
     bool connecting_ = false;
@@ -147,17 +149,15 @@ void NetLogger::Impl::start_runtime()
     std::lock_guard<std::mutex> lock(mutex_);
     if (runtime_started_) return;
 
-    poller_ = yuan::net::NetworkRuntime::create_default_poller();
-    timer_manager_ = new yuan::timer::WheelTimerManager();
+    poller_ = yuan::net::Poller::create_default();
+    timer_manager_ = std::make_unique<yuan::timer::WheelTimerManager>();
     if (!poller_ || !poller_->init()) {
-        delete poller_;
-        poller_ = nullptr;
-        delete timer_manager_;
-        timer_manager_ = nullptr;
+        poller_.reset();
+        timer_manager_.reset();
         return;
     }
 
-    loop_ = new yuan::net::EventLoop(poller_, timer_manager_);
+    loop_ = std::make_unique<yuan::net::EventLoop>(poller_.get(), timer_manager_.get());
     runtime_started_ = true;
     loop_thread_ = std::thread([this]() {
         if (loop_) {
@@ -169,9 +169,9 @@ void NetLogger::Impl::start_runtime()
 void NetLogger::Impl::stop_runtime()
 {
     std::thread loop_thread;
-    yuan::net::EventLoop* loop = nullptr;
-    yuan::net::Poller* poller = nullptr;
-    yuan::timer::WheelTimerManager* timer_manager = nullptr;
+    std::unique_ptr<yuan::net::EventLoop> loop;
+    std::unique_ptr<yuan::net::Poller> poller;
+    std::unique_ptr<yuan::timer::WheelTimerManager> timer_manager;
     std::shared_ptr<yuan::net::TcpConnector> connector;
     std::shared_ptr<yuan::net::Connection> connection;
     bool was_connecting = false;
@@ -191,30 +191,32 @@ void NetLogger::Impl::stop_runtime()
         connector_.reset();
         connection_ = nullptr;
 
-        loop = loop_;
-        poller = poller_;
-        timer_manager = timer_manager_;
-        loop_ = nullptr;
-        poller_ = nullptr;
-        timer_manager_ = nullptr;
+        loop = std::move(loop_);
+        poller = std::move(poller_);
+        timer_manager = std::move(timer_manager_);
         runtime_started_ = false;
         loop_thread = std::move(loop_thread_);
     }
 
     if (loop) {
-        loop->queue_in_loop([connector, connection, was_connecting, loop]() {
+        auto* loop_ptr = loop.get();
+        loop_ptr->queue_in_loop([connector, connection, was_connecting, loop_ptr]() {
             if (was_connecting && connector) connector->cancel();
-            if (connection) connection->abort();
-            loop->quit();
+            if (connection) {
+                connection->set_connection_handler(nullptr);
+                connection->abort();
+            }
+            loop_ptr->quit();
         });
     }
     if (loop_thread.joinable()) {
         loop_thread.join();
     }
     connector.reset();
-    delete loop;
-    delete poller;
-    delete timer_manager;
+    connection.reset();
+    loop.reset();
+    poller.reset();
+    timer_manager.reset();
 }
 
 bool NetLogger::Impl::schedule_connect_locked()
@@ -225,10 +227,9 @@ bool NetLogger::Impl::schedule_connect_locked()
     connecting_ = true;
     if (!connector_) {
         connector_ = std::make_shared<yuan::net::TcpConnector>();
-        connector_->set_data(timer_manager_,
-                             std::shared_ptr<yuan::net::ConnectorHandler>(static_cast<yuan::net::ConnectorHandler *>(this),
-                                                                           [](yuan::net::ConnectorHandler *) {}),
-                             loop_);
+        std::shared_ptr<yuan::net::ConnectorHandler> handler(
+            shared_from_this(), static_cast<yuan::net::ConnectorHandler*>(this));
+        connector_->set_data(timer_manager_.get(), std::move(handler), loop_.get());
     }
 
     const auto address = yuan::net::InetAddress(cfg_.net_server_ip, cfg_.net_server_port);
@@ -317,7 +318,7 @@ void NetLogger::Impl::disconnect()
         cancel_reconnect_timer_locked();
         connector = connector_;
         connection = connection_;
-        loop = loop_;
+        loop = loop_.get();
         connection_ = nullptr;
         state_cv_.notify_all();
     }
@@ -436,7 +437,9 @@ void NetLogger::Impl::on_connect_result(const yuan::net::ConnectResult& result)
         connected_ = true;
         connecting_ = false;
         if (conn) {
-            conn->set_connection_handler(yuan::net::make_non_owning_handler(this));
+            std::shared_ptr<yuan::net::ConnectionHandler> handler(
+                shared_from_this(), static_cast<yuan::net::ConnectionHandler*>(this));
+            conn->set_connection_handler(std::move(handler));
         }
         flush_pending_locked();
         state_cv_.notify_all();
@@ -508,7 +511,7 @@ void NetLogger::Impl::on_close(yuan::net::Connection &conn)
 }
 
 NetLogger::NetLogger(const LogConfig& cfg)
-    : config_(cfg), connection_impl_(std::make_unique<Impl>(cfg))
+    : config_(cfg), connection_impl_(std::make_shared<Impl>(cfg))
 {
     set_level(cfg.log_level);
     formatter_ = std::make_shared<Formatter>(cfg.fmt_pattern, cfg.fmt_datefmt);
@@ -518,7 +521,7 @@ NetLogger::NetLogger(const std::string& server_ip, int server_port)
 {
     config_.net_server_ip = server_ip;
     config_.net_server_port = server_port;
-    connection_impl_ = std::make_unique<Impl>(config_);
+    connection_impl_ = std::make_shared<Impl>(config_);
     set_level(config_.log_level);
     formatter_ = std::make_shared<Formatter>();
 }
@@ -526,7 +529,10 @@ NetLogger::NetLogger(const std::string& server_ip, int server_port)
 NetLogger::~NetLogger()
 {
     flush();
-    connection_impl_.reset();
+    if (connection_impl_) {
+        connection_impl_->stop_runtime();
+        connection_impl_.reset();
+    }
 }
 
 void NetLogger::log(Level level, const char* fmt, ...)
@@ -552,7 +558,7 @@ void NetLogger::log_impl(Level level, const std::string& msg)
     }
 
     std::lock_guard<std::mutex> lock(conn_mutex_);
-    auto* impl = yuan::base::owner_ptr(connection_impl_);
+    auto* impl = connection_impl_.get();
     if (impl) impl->send(formatted);
 }
 
@@ -568,35 +574,35 @@ void NetLogger::log_impl(Level level, const std::string& msg,
     }
 
     std::lock_guard<std::mutex> lock(conn_mutex_);
-    auto* impl = yuan::base::owner_ptr(connection_impl_);
+    auto* impl = connection_impl_.get();
     if (impl) impl->send(formatted);
 }
 
 void NetLogger::flush()
 {
     std::lock_guard<std::mutex> lock(conn_mutex_);
-    auto* impl = yuan::base::owner_ptr(connection_impl_);
+    auto* impl = connection_impl_.get();
     if (impl) impl->flush();
 }
 
 bool NetLogger::connect()
 {
     std::lock_guard<std::mutex> lock(conn_mutex_);
-    auto* impl = yuan::base::owner_ptr(connection_impl_);
+    auto* impl = connection_impl_.get();
     return impl ? impl->connect() : false;
 }
 
 void NetLogger::disconnect()
 {
     std::lock_guard<std::mutex> lock(conn_mutex_);
-    auto* impl = yuan::base::owner_ptr(connection_impl_);
+    auto* impl = connection_impl_.get();
     if (impl) impl->disconnect();
 }
 
 bool NetLogger::is_connected() const
 {
     std::lock_guard<std::mutex> lock(conn_mutex_);
-    const auto* impl = yuan::base::owner_ptr(connection_impl_);
+    const auto* impl = connection_impl_.get();
     return impl ? impl->is_connected() : false;
 }
 

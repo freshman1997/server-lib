@@ -8,7 +8,7 @@ set(RELEASE_PROXY_OUTPUT_DIR "${CMAKE_BINARY_DIR}/release/proxy")
 add_executable(release_proxy_tool proxy_tool_main.cpp)
 target_compile_features(release_proxy_tool PUBLIC cxx_std_20)
 target_link_libraries(release_proxy_tool PUBLIC Socks5Proto)
-target_link_libraries(release_proxy_tool PRIVATE Core)
+target_link_libraries(release_proxy_tool PRIVATE CoreRuntime)
 target_include_directories(release_proxy_tool PUBLIC
     "${CMAKE_SOURCE_DIR}"
 )
@@ -24,7 +24,7 @@ set_target_properties(release_proxy_tool PROPERTIES
 
 add_executable(release_proxy_server proxy_server_main.cpp)
 target_compile_features(release_proxy_server PUBLIC cxx_std_20)
-target_link_libraries(release_proxy_server PUBLIC ServerProxy ServerServiceSocks5)
+target_link_libraries(release_proxy_server PUBLIC ServerProxy ServerServiceSocks5 CoreApp CoreRuntime)
 target_include_directories(release_proxy_server PUBLIC
     "${CMAKE_SOURCE_DIR}"
 )

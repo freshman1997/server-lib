@@ -5,7 +5,7 @@
 #include "net/socket/socket_ops.h"
 #include "net/socket/udp_socket.h"
 #include "logger.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 
 #include <array>
 #include <atomic>
@@ -84,6 +84,35 @@ namespace yuan::net::quic
             }
         }
 
+        static socklen_t sockaddr_len(const sockaddr_storage &addr) noexcept
+        {
+            return addr.ss_family == AF_INET6 ? static_cast<socklen_t>(sizeof(sockaddr_in6))
+                                              : static_cast<socklen_t>(sizeof(sockaddr_in));
+        }
+
+        static bool make_sockaddr(const std::string &ip, uint16_t port, sockaddr_storage &out) noexcept
+        {
+            std::memset(&out, 0, sizeof(out));
+            if (InetAddress::is_valid_ipv6(ip)) {
+                auto *addr6 = reinterpret_cast<sockaddr_in6 *>(&out);
+                addr6->sin6_family = AF_INET6;
+                addr6->sin6_port = htons(port);
+                return inet_pton(AF_INET6, ip.c_str(), &addr6->sin6_addr) == 1;
+            }
+            if (InetAddress::is_valid_ipv4(ip)) {
+                auto *addr4 = reinterpret_cast<sockaddr_in *>(&out);
+                addr4->sin_family = AF_INET;
+                addr4->sin_port = htons(port);
+                return inet_pton(AF_INET, ip.c_str(), &addr4->sin_addr) == 1;
+            }
+            return false;
+        }
+
+        static sockaddr_storage make_sockaddr(const InetAddress &addr) noexcept
+        {
+            return addr.to_sockaddr();
+        }
+
         static sockaddr_in make_ipv4_addr(const std::string &ip, uint16_t port)
         {
             sockaddr_in addr{};
@@ -108,20 +137,27 @@ namespace yuan::net::quic
         }
 
 #if YUAN_QUIC_HAS_NGTCP2
-        static ngtcp2_tstamp now_ns()
+        static ngtcp2_tstamp now_ns() noexcept
         {
-            return static_cast<ngtcp2_tstamp>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                                  std::chrono::steady_clock::now().time_since_epoch())
-                                                  .count());
+            static std::atomic<ngtcp2_tstamp> high_water{0};
+            const auto raw = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count();
+            const ngtcp2_tstamp candidate = raw > 0 ? static_cast<ngtcp2_tstamp>(raw) : 1;
+            ngtcp2_tstamp prev = high_water.load(std::memory_order_relaxed);
+            while (candidate > prev &&
+                   !high_water.compare_exchange_weak(prev, candidate, std::memory_order_relaxed)) {
+            }
+            return candidate > prev ? candidate : prev;
         }
 
-        static ngtcp2_path make_path(sockaddr_in &local, sockaddr_in &remote, void *user_data = nullptr)
+        static ngtcp2_path make_path(sockaddr_storage &local, sockaddr_storage &remote, void *user_data = nullptr)
         {
             ngtcp2_path path{};
             path.local.addr = reinterpret_cast<sockaddr *>(&local);
-            path.local.addrlen = sizeof(local);
+            path.local.addrlen = sockaddr_len(local);
             path.remote.addr = reinterpret_cast<sockaddr *>(&remote);
-            path.remote.addrlen = sizeof(remote);
+            path.remote.addrlen = sockaddr_len(remote);
             path.user_data = user_data;
             return path;
         }
@@ -581,8 +617,8 @@ namespace yuan::net::quic
         uint16_t local_port_ = 0;
         ConnectionPhase phase_ = ConnectionPhase::idle;
         bool tls_ready_ = false;
-        sockaddr_in local_addr_{};
-        sockaddr_in remote_addr_{};
+        sockaddr_storage local_addr_{};
+        sockaddr_storage remote_addr_{};
         yuan::net::InetAddress remote_address_;
 #if YUAN_QUIC_HAS_NGTCP2
         ngtcp2_path path_{};
@@ -635,8 +671,8 @@ namespace yuan::net::quic
         ServerOptions options_;
         std::unique_ptr<yuan::net::UdpSocket> socket_;
         uint16_t local_port_ = 0;
-        sockaddr_in local_addr_{};
-        sockaddr_in remote_addr_{};
+        sockaddr_storage local_addr_{};
+        sockaddr_storage remote_addr_{};
         ngtcp2_path path_{};
         yuan::net::InetAddress remote_address_;
         SSL_CTX *ssl_ctx_ = nullptr;
@@ -702,8 +738,8 @@ namespace yuan::net::quic
         bool closed_by_peer_ = false;
         bool manual_receive_credit_ = false;
         bool datagrams_enabled_ = false;
-        sockaddr_in local_addr_{};
-        sockaddr_in remote_addr_{};
+        sockaddr_storage local_addr_{};
+        sockaddr_storage remote_addr_{};
         ngtcp2_path path_{};
         yuan::net::InetAddress remote_address_;
         SSL *ssl_ = nullptr;

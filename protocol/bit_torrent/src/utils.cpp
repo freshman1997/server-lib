@@ -1,5 +1,5 @@
 #include "utils.h"
-#include "base/utils/string_util.h"
+#include "base/string/string_util.h"
 #include "base/time.h"
 #include "openssl/sha.h"
 #include <random>

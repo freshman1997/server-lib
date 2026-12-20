@@ -1,7 +1,7 @@
 #ifndef YUAN_RELEASE_SSH_CLI_MESSAGES_H
 #define YUAN_RELEASE_SSH_CLI_MESSAGES_H
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 #include <cstdint>
 #include <string>

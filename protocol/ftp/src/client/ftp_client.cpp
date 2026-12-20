@@ -1,13 +1,11 @@
 #include "client/ftp_client.h"
 #include "coroutine/io_result.h"
-#include "coroutine/stream_io_awaitable.h"
-#include "coroutine/connect_awaitable.h"
-#include "coroutine/sync_wait.h"
+#include "coroutine/io_awaitable.h"
+#include "event/event_loop.h"
 #include "net/async/async_listener_host.h"
 #include "net/connection/connection.h"
-#include "net/connection/stream_transport.h"
-#include "net/channel/channel.h"
 #include "common/def.h"
+#include <exception>
 
 #include "logger.h"
 
@@ -149,11 +147,38 @@ namespace yuan::net::ftp
         quit();
     }
 
+    namespace
+    {
+        template <typename T>
+        coroutine::TaskResult<T> run_sync(coroutine::RuntimeView rv, coroutine::Task<T> task)
+        {
+            if (!rv.event_loop()) {
+                task.resume();
+                return task.take_result();
+            }
+            coroutine::TaskResult<T> result;
+            auto driver = [&]() -> coroutine::Task<void> {
+                co_await rv.schedule();
+                try {
+                    result.value = co_await task;
+                } catch (...) {
+                    result.error = std::current_exception();
+                }
+                result.completed = true;
+                rv.event_loop()->quit();
+            };
+            auto driver_task = driver();
+            driver_task.resume();
+            rv.event_loop()->loop();
+            return result;
+        }
+    }
+
     bool FtpClient::connect(const std::string & ip, uint16_t port)
     {
         owned_runtime_ = std::make_unique<NetworkRuntime>();
         auto rv = owned_runtime_->runtime_view();
-        const auto result = coroutine::sync_wait(rv, connect_async(rv, ip, port));
+        const auto result = run_sync(rv, connect_async(rv, ip, port));
         return result && result.value ? *result.value : false;
     }
 
@@ -163,8 +188,8 @@ namespace yuan::net::ftp
             return false;
         }
         auto rv = control_session_.runtime_view();
-        const auto result = coroutine::sync_wait(rv, login_async(username, password));
-        return static_cast<bool>(result) && *result.value;
+        const auto result = run_sync(rv, login_async(username, password));
+        return static_cast<bool>(result) && result.value && *result.value;
     }
 
     std::string FtpClient::list(const std::string & path)
@@ -173,7 +198,7 @@ namespace yuan::net::ftp
             return {};
         }
         auto rv = control_session_.runtime_view();
-        const auto result = coroutine::sync_wait(rv, list_async(path));
+        const auto result = run_sync(rv, list_async(path));
         return result && result.value ? *result.value : std::string{};
     }
 
@@ -183,7 +208,7 @@ namespace yuan::net::ftp
             return {};
         }
         auto rv = control_session_.runtime_view();
-        const auto result = coroutine::sync_wait(rv, nlist_async(path));
+        const auto result = run_sync(rv, nlist_async(path));
         return result && result.value ? *result.value : std::string{};
     }
 
@@ -193,7 +218,7 @@ namespace yuan::net::ftp
             return false;
         }
         auto rv = control_session_.runtime_view();
-        const auto result = coroutine::sync_wait(rv, download_async(remote_path, local_path));
+        const auto result = run_sync(rv, download_async(remote_path, local_path));
         return result && result.value ? *result.value : false;
     }
 
@@ -203,7 +228,7 @@ namespace yuan::net::ftp
             return false;
         }
         auto rv = control_session_.runtime_view();
-        const auto result = coroutine::sync_wait(rv, upload_async(local_path, remote_path));
+        const auto result = run_sync(rv, upload_async(local_path, remote_path));
         return result && result.value ? *result.value : false;
     }
 
@@ -213,7 +238,7 @@ namespace yuan::net::ftp
             return false;
         }
         auto rv = control_session_.runtime_view();
-        const auto result = coroutine::sync_wait(rv, append_async(local_path, remote_path));
+        const auto result = run_sync(rv, append_async(local_path, remote_path));
         return result && result.value ? *result.value : false;
     }
 
@@ -222,7 +247,7 @@ namespace yuan::net::ftp
         active_listener_.reset();
         if (control_session_.is_connected()) {
             auto rv = control_session_.runtime_view();
-            (void)coroutine::sync_wait(rv, send_command_and_read("QUIT\r\n"));
+            (void)run_sync(rv, send_command_and_read("QUIT\r\n"));
         }
         if (control_session_.is_connected()) {
             control_session_.close();
@@ -325,7 +350,7 @@ namespace yuan::net::ftp
         }
 
         std::string control_ip = "127.0.0.1";
-        if (auto *conn = control_session_.native_handle()) {
+        if (auto conn = control_session_.connection()) {
             control_ip = conn->get_remote_address().get_ip();
         }
         co_return parse_epsv_endpoint(resp.body_, control_ip);
@@ -368,7 +393,7 @@ namespace yuan::net::ftp
             co_return false;
         }
 
-        auto *control_conn = control_session_.native_handle();
+        auto control_conn = control_session_.connection();
         if (!control_conn) {
             co_return false;
         }
@@ -389,28 +414,13 @@ namespace yuan::net::ftp
         }
 
         auto acceptor = active_listener_->acceptor();
-        auto *listener_channel = acceptor ? acceptor->listener_channel() : nullptr;
-        if (!listener_channel) {
+        if (!acceptor) {
             active_listener_->close();
             active_listener_.reset();
             co_return false;
         }
 
-        int bound_port = 0;
-
-        // best effort: derive port from acceptor fd
-        {
-            sockaddr_storage addr{};
-#ifdef _WIN32
-            int len = static_cast<int>(sizeof(addr));
-#else
-            socklen_t len = sizeof(addr);
-#endif
-            if (::getsockname(listener_channel->get_fd(), reinterpret_cast<sockaddr *>(&addr), &len) == 0) {
-                net::InetAddress bound(addr);
-                bound_port = bound.get_port();
-            }
-        }
+        const int bound_port = acceptor->local_address().get_port();
 
         if (bound_port <= 0) {
             active_listener_->close();
@@ -455,21 +465,9 @@ namespace yuan::net::ftp
         net::AsyncConnectionContext data_ctx(data_conn, rv);
         data_ctx.install_default_handler();
 
+        (void)mode;
         active_listener_->close();
         active_listener_.reset();
-        if (auto stream = std::dynamic_pointer_cast<StreamTransport>(data_conn)) {
-            if (auto *channel = stream->stream_channel()) {
-                if (mode == StreamMode::Receiver) {
-                    channel->disable_write();
-                    channel->enable_read();
-                } else {
-                    channel->disable_read();
-                    channel->enable_write();
-                }
-                rv.update_channel(channel);
-            }
-        }
-
         co_return data_ctx;
     }
 
@@ -492,22 +490,9 @@ namespace yuan::net::ftp
             co_return net::AsyncConnectionContext{};
         }
 
+        (void)mode;
         auto data_conn = connect_result.connection;
         net::AsyncConnectionContext data_ctx(data_conn, rv);
-
-        if (auto stream = std::dynamic_pointer_cast<StreamTransport>(data_conn)) {
-            if (auto *channel = stream->stream_channel()) {
-                if (mode == StreamMode::Receiver) {
-                    channel->disable_write();
-                    channel->enable_read();
-                } else {
-                    channel->disable_read();
-                    channel->enable_write();
-                }
-                rv.update_channel(channel);
-            }
-        }
-
         co_return data_ctx;
     }
 

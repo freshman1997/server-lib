@@ -2,6 +2,7 @@
 #define __YUAN_APP_PLUGIN_REDIS_STORAGE_H__
 
 #include "plugin/host_storage.h"
+#include "yuan/redis/sync_client.h"
 
 #include <chrono>
 #include <memory>
@@ -9,11 +10,6 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
-
-namespace yuan::redis
-{
-    class RedisClient;
-}
 
 namespace yuan::app
 {
@@ -58,7 +54,7 @@ namespace yuan::app
 
         std::string plugin_name_;
         Config config_;
-        std::shared_ptr<yuan::redis::RedisClient> client_;
+        std::shared_ptr<yuan::redis::SyncRedisClient> client_;
         bool initialized_ = false;
     };
 

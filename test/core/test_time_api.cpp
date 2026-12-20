@@ -1,37 +1,56 @@
 #include "base/time.h"
 
-#include <cassert>
+#include <chrono>
 #include <iostream>
+#include <thread>
+
+namespace
+{
+    bool check(bool cond, const char *msg)
+    {
+        if (!cond) {
+            std::cerr << "[FAIL] " << msg << "\n";
+            return false;
+        }
+        return true;
+    }
+}
 
 int main()
 {
-    using namespace yuan::base::time;
+    yuan::base::time::test::reset();
+    const auto t1 = yuan::base::time::steady_now_ms();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const auto t2 = yuan::base::time::steady_now_ms();
+    if (!check(t2 >= t1, "steady_now_ms should be monotonic")) {
+        return 1;
+    }
 
-    reset_test_time();
+    yuan::base::time::test::set_steady_ms(1000);
+    if (!check(yuan::base::time::steady_now_ms() == 1000, "test::set_steady_ms should override steady_now_ms")) {
+        return 1;
+    }
+    yuan::base::time::test::advance_steady_ms(250);
+    if (!check(yuan::base::time::steady_now_ms() == 1250, "test::advance_steady_ms should advance steady_now_ms")) {
+        return 1;
+    }
 
-    const auto real_steady = steady_now_ms();
-    const auto real_system = system_now_ms();
-    assert(real_steady > 0);
-    assert(real_system > 0);
+    yuan::base::time::test::set_system_ms(5000);
+    if (!check(yuan::base::time::system_now_ms() == 5000, "test::set_system_ms should override system_now_ms")) {
+        return 1;
+    }
+    yuan::base::time::test::advance_system_ms(1500);
+    if (!check(yuan::base::time::system_now_ms() == 6500, "test::advance_system_ms should advance system_now_ms")) {
+        return 1;
+    }
 
-    set_steady_time_for_test(123456);
-    set_system_time_for_test(987654);
-    assert(steady_now_ms() == 123456);
-    assert(steady_now_us() == 123456000ULL);
-    assert(system_now_ms() == 987654);
-    assert(system_now_us() == 987654000ULL);
-    assert(system_now_seconds() == 987);
+    yuan::base::time::test::reset();
+    yuan::base::time::set_system_time_offset_seconds(60);
+    if (!check(yuan::base::time::system_time_offset_seconds() == 60, "system_time_offset_seconds should reflect offset")) {
+        return 1;
+    }
+    yuan::base::time::test::reset();
 
-    advance_steady_time_for_test(44);
-    advance_system_time_for_test(346);
-    assert(steady_now_ms() == 123500);
-    assert(system_now_ms() == 988000);
-    assert(now() == static_cast<uint32_t>(123500));
-
-    reset_test_time();
-    assert(steady_now_ms() != 123500);
-    assert(system_now_ms() != 988000);
-
-    std::cout << "time api test passed" << std::endl;
+    std::cout << "time_api test passed\n";
     return 0;
 }

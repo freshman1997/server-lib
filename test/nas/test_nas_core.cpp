@@ -1,6 +1,6 @@
 #include "nas/nas.h"
 
-#include "base/utils/base64.h"
+#include "base/encoding/base64.h"
 #include "context.h"
 #include "request.h"
 #include "response.h"

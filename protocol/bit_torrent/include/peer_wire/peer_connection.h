@@ -4,7 +4,7 @@
 #include "peer_wire_message.h"
 #include "state/piece_download_state.h"
 #include "torrent_meta.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "net/handler/connection_handler.h"
 #include "net/runtime/network_runtime.h"
 #include "timer/timer_handle.h"

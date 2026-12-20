@@ -320,7 +320,7 @@ int main(int argc, char **argv)
     std::cout << "release_dns_server listening on 0.0.0.0:" << config.port << '\n';
     std::cout << "loaded records: " << loaded << " (configured=" << config.records.size() << ")\n";
 
-    const auto shutdown_check = runtime.schedule_periodic_forever(50, 50, [&runtime]() {
+    const auto shutdown_check = runtime.schedule_periodic(50, 50, [&runtime]() {
         if (!g_running.load()) {
             runtime.stop();
         }

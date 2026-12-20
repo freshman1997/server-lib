@@ -5,7 +5,7 @@
 #include <unordered_map>
 
 #include "common.h"
-#include "base/utils/compressed_trie.h"
+#include "base/container/compressed_trie.h"
 
 namespace yuan::net::http 
 {

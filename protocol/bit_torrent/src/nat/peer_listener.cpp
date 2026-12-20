@@ -1,9 +1,8 @@
 #include "nat/peer_listener.h"
 #include "nat/nat_config.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "net/acceptor/acceptor_factory.h"
 #include "net/acceptor/stream_acceptor.h"
-#include "net/acceptor/stream_listener.h"
 #include "net/socket/socket.h"
 #include "net/connection/connection.h"
 #include "net/socket/inet_address.h"
@@ -59,24 +58,24 @@ namespace yuan::net::bit_torrent
 
     bool PeerListener::try_bind_and_listen(int32_t port)
     {
-        auto sock = std::make_unique<net::Socket>("0.0.0.0", port);
-        if (!sock->valid()) {
+        net::Socket sock("0.0.0.0", port);
+        if (!sock.valid()) {
             return false;
         }
 
-        sock->set_reuse(true);
-        sock->set_none_block(true);
+        sock.set_reuse(true);
+        sock.set_non_blocking(true);
 
-        if (!sock->bind()) {
+        if (!sock.bind()) {
             return false;
         }
 
-        auto acceptor = std::unique_ptr<net::StreamAcceptor>(net::create_stream_acceptor(sock.release()));
-        if (!acceptor->listen()) {
+        auto acceptor = net::create_stream_acceptor(std::move(sock));
+        if (!acceptor || !acceptor->listen()) {
             return false;
         }
 
-        runtime_->register_acceptor(acceptor, make_non_owning_handler(this), acceptor->listener_channel());
+        runtime_->register_acceptor(*acceptor, std::shared_ptr<net::ConnectionHandler>(this, [](net::ConnectionHandler *) {}));
 
         acceptor_ = std::move(acceptor);
         return true;

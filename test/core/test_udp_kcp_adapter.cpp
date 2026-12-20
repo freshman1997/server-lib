@@ -1,5 +1,6 @@
 #include "base/time.h"
 #include "net/acceptor/udp/kcp_adapter.h"
+#include "net/connection/connection.h"
 #include "net/socket/inet_address.h"
 #include "timer/timer_manager.h"
 
@@ -212,24 +213,12 @@ namespace
         {
         }
 
-        yuan::net::ConnectionHandler *get_connection_handler() const override
+        std::shared_ptr<yuan::net::ConnectionHandler> connection_handler() const override
         {
             return nullptr;
         }
 
         void set_ssl_handler(std::shared_ptr<yuan::net::SSLHandler>) override
-        {
-        }
-
-        void on_read_event() override
-        {
-        }
-
-        void on_write_event() override
-        {
-        }
-
-        void set_event_handler(yuan::net::EventHandler *) override
         {
         }
 
@@ -332,9 +321,9 @@ namespace
         }
 
         for (int i = 0; i < 100 && receiver_conn.received_payloads.empty(); ++i) {
-            yuan::base::time::advance_steady_time_for_test(10);
-            sender.on_timer(nullptr);
-            receiver.on_timer(nullptr);
+            yuan::base::time::test::advance_steady_ms(10);
+            sender.update();
+            receiver.update();
             receiver_conn.drain_pending_datagrams();
             sender_conn.drain_pending_datagrams();
         }
@@ -375,9 +364,9 @@ namespace
         }
 
         for (int i = 0; i < 200; ++i) {
-            yuan::base::time::advance_steady_time_for_test(10);
-            sender.on_timer(nullptr);
-            receiver.on_timer(nullptr);
+            yuan::base::time::test::advance_steady_ms(10);
+            sender.update();
+            receiver.update();
             receiver_conn.drain_pending_datagrams();
             sender_conn.drain_pending_datagrams();
         }
@@ -397,7 +386,7 @@ namespace
 
 int main()
 {
-    yuan::base::time::set_steady_time_for_test(1000);
+    yuan::base::time::test::set_steady_ms(1000);
 
     const bool ok = test_init_registers_periodic_timer()
         && test_timer_handle_released_on_adapter_destruction()
@@ -405,7 +394,7 @@ int main()
         && test_bidirectional_delivery_after_timer_update()
         && test_large_payload_decode_buffer_overflow_path();
 
-    yuan::base::time::reset_test_time();
+    yuan::base::time::test::reset();
     if (!ok) {
         return 1;
     }

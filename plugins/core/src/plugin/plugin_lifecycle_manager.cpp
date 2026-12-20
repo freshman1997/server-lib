@@ -512,7 +512,9 @@ namespace yuan::plugin
             }
             if (scheduler) scheduler->cancel_by_prefix(name);
         }
-        if (new_state == PluginState::stopped) do_cleanup_plugin(name);
+        if (new_state == PluginState::stopped && old_state != PluginState::stopping) {
+            do_cleanup_plugin(name);
+        }
     }
 
 } // namespace yuan::plugin

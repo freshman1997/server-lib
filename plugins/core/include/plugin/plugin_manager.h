@@ -5,7 +5,6 @@
 #include "plugin/host_storage.h"
 #include "plugin/plugin_lifecycle_manager.h"
 #include "plugin/extension_point_registry.h"
-#include "singleton/singleton.h"
 
 #include <memory>
 #include <string>
@@ -14,7 +13,7 @@
 
 namespace yuan::plugin
 {
-    class PluginManager : public singleton::Singleton<PluginManager>
+    class PluginManager
     {
     public:
         PluginManager();

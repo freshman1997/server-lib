@@ -1,4 +1,4 @@
-#include "base/utils/compressed_trie.h"
+#include "base/container/compressed_trie.h"
 
 #include <iostream>
 #include <string>

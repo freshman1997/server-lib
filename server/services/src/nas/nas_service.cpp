@@ -577,7 +577,7 @@ namespace yuan::server
 
         http_ = std::make_unique<HttpService>(config_.port, config_.http);
         if (has_runtime_context_) {
-            http_->set_runtime_context(runtime_context_);
+            http_->on_attach(runtime_context_);
         }
         if (!http_->init()) {
             http_.reset();
@@ -706,7 +706,7 @@ namespace yuan::server
         smb_handler_ = std::make_unique<NasSmbHandler>(config_.metadata);
         smb_->set_handler(smb_handler_.get());
         if (has_runtime_context_) {
-            smb_->set_runtime_context(runtime_context_);
+            smb_->on_attach(runtime_context_);
         }
         if (!smb_->init()) {
             smb_.reset();
@@ -1532,15 +1532,17 @@ namespace yuan::server
         });
     }
 
-    void NasService::start()
+    bool NasService::start()
     {
+        bool started = true;
         if (http_) {
-            http_->start();
-            started_ = true;
+            started = http_->start() && started;
+            started_ = started;
         }
         if (smb_) {
-            smb_->start();
+            started = smb_->start() && started;
         }
+        return started;
     }
 
     bool NasService::stop()
@@ -1557,15 +1559,15 @@ namespace yuan::server
         return true;
     }
 
-    void NasService::set_runtime_context(const yuan::app::RuntimeContext &context)
+    void NasService::on_attach(const yuan::app::RuntimeContext &context)
     {
         runtime_context_ = context;
         has_runtime_context_ = true;
         if (http_) {
-            http_->set_runtime_context(context);
+            http_->on_attach(context);
         }
         if (smb_) {
-            smb_->set_runtime_context(context);
+            smb_->on_attach(context);
         }
     }
 

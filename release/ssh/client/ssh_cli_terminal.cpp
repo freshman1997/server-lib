@@ -1,11 +1,10 @@
 #include "ssh_cli_terminal.h"
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #ifndef _WIN32
-#include "net/channel/channel.h"
 #include "net/poller/poll_poller.h"
 #endif
-#include "platform/native_platform.h"
+#include "base/platform.h"
 
 #include <array>
 #include <cstdlib>
@@ -220,13 +219,11 @@ namespace yuan::release_ssh::client
         }
         return available > 0;
 #else
-        yuan::net::Channel channel(STDIN_FILENO);
-        channel.enable_read();
         yuan::net::PollPoller poller;
         if (!poller.init()) {
             return false;
         }
-        poller.update_channel(&channel);
+        poller.update(STDIN_FILENO, yuan::net::IoEvent::read, 1);
         std::vector<yuan::net::PollEvent> events;
         poller.poll(0, events);
         return !events.empty();

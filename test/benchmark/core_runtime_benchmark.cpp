@@ -1,14 +1,14 @@
-#include "application.h"
-#include "buffer/buffer_chain.h"
-#include "buffer/byte_buffer.h"
-#include "bootstrap.h"
+#include "app/application.h"
+#include "base/buffer/buffer_chain.h"
+#include "base/buffer/byte_buffer.h"
+#include "app/bootstrap.h"
 #include "coroutine/io_result.h"
 #include "coroutine/task.h"
-#include "eventbus/event_bus.h"
+#include "base/eventbus/event_bus.h"
 #include "net/async/async_connection_context.h"
 #include "net/async/async_listener_host.h"
 #include "net/connection/connection_factory.h"
-#include "net/connection/connection_handle.h"
+#include "net/socket/socket.h"
 #include "net/runtime/network_runtime.h"
 #include "net/socket/socket_ops.h"
 #include "registry.h"
@@ -280,7 +280,7 @@ namespace
             co_await view.schedule();
             checksum.fetch_add(1, std::memory_order_relaxed);
         }
-        if (auto *loop = view.event_loop()) {
+        if (auto loop = view.event_loop()) {
             loop->quit();
         }
     }
@@ -292,7 +292,7 @@ namespace
     {
         co_await view.schedule();
         if (completed.fetch_add(1, std::memory_order_acq_rel) + 1 == target) {
-            if (auto *loop = view.event_loop()) {
+            if (auto loop = view.event_loop()) {
                 loop->quit();
             }
         }
@@ -305,7 +305,7 @@ namespace
     {
         co_await view.sleep_for(1);
         if (completed.fetch_add(1, std::memory_order_acq_rel) + 1 == target) {
-            if (auto *loop = view.event_loop()) {
+            if (auto loop = view.event_loop()) {
                 loop->quit();
             }
         }
@@ -353,30 +353,30 @@ namespace
     }
 
     class WorkerLifecycleBenchService final
-        : public yuan::app::Service,
-          public yuan::app::RuntimeContextAwareService
+        : public yuan::app::Service
     {
     public:
-        void set_runtime_context(const yuan::app::RuntimeContext &context) override
+        void on_attach(const yuan::app::RuntimeContext &context) override
         {
             context_ = context;
         }
 
         bool init() override
         {
-            if (!context_.shared_runtime) {
+            if (!context_.services.shared_runtime) {
                 return false;
             }
             initialized_.fetch_add(1, std::memory_order_relaxed);
             return true;
         }
 
-        void start() override
+        bool start() override
         {
             started_.fetch_add(1, std::memory_order_relaxed);
-            context_.shared_runtime->dispatch([]() {
+            context_.services.shared_runtime->dispatch([]() {
                 dispatched_.fetch_add(1, std::memory_order_relaxed);
             });
+            return true;
         }
 
         bool stop() override
@@ -556,15 +556,15 @@ namespace
                                             fail("tcp_connection_create_abort socket create failed");
                                         }
 
-                                        auto conn = yuan::net::create_stream_connection("127.0.0.1", 0, fd);
+                                        yuan::net::Socket socket("127.0.0.1", 0, false, fd);
+                                        auto conn = yuan::net::create_stream_connection(std::move(socket));
                                         if (!conn) {
                                             yuan::net::socket::close_fd(fd);
                                             fail("tcp_connection_create_abort connection create failed");
                                         }
 
-                                        yuan::net::ConnectionHandle handle(conn);
                                         conn->abort();
-                                        if (handle) {
+                                        if (conn) {
                                             ++checksum;
                                         }
                                     }
@@ -839,18 +839,16 @@ namespace
                                 [&]() {
                                     for (std::uint64_t i = 0; i < iterations; ++i) {
                                         yuan::app::RuntimeContext context;
-                                        context.app_name = "core-runtime-benchmark-worker-lifecycle";
-                                        context.run_mode = yuan::app::RunMode::multi_thread;
-                                        context.worker_threads = worker_count;
-                                        context.runtime_workers.worker_count = worker_count;
-                                        context.restart_failed_workers = false;
+                                        context.config.app_name = "core-runtime-benchmark-worker-lifecycle";
+                                        context.config.run_mode = yuan::app::RunMode::multi_thread;
+                                        context.config.worker_count = worker_count;
+                                        context.worker.worker_count = worker_count;
+                                        context.config.supervisor.restart_failed_workers = false;
 
                                         yuan::app::Application app(context);
                                         yuan::app::ServiceDescriptor descriptor;
                                         descriptor.name = "worker-lifecycle";
                                         descriptor.type_name = "WorkerLifecycleBenchService";
-                                        descriptor.contract_id = "benchmark.worker-lifecycle";
-                                        descriptor.contract_version = 1;
                                         descriptor.placement.mode = yuan::app::PlacementMode::all_workers;
 
                                         if (!app.add_service(descriptor, []() {

@@ -2,26 +2,27 @@
 #define __YUAN_NET_HTTP_SAVE_UPLOAD_TMP_CHUNK_H__
 
 #include "define/upload.h"
-#include "thread/runnable.h"
 
 #include <memory>
 
 namespace yuan::net::http
 {
-    class SaveUploadTempChunkTask final : public yuan::thread::Runnable
+    class SaveUploadTempChunkTask final
     {
     public:
         explicit SaveUploadTempChunkTask(UploadTmpChunk chunk)
             : tmp_chunk_(std::move(chunk)), session_(nullptr) {}
         
         SaveUploadTempChunkTask() = default;
-        ~SaveUploadTempChunkTask() override = default;
+        ~SaveUploadTempChunkTask() = default;
+
+        void run() { run_internal(); }
 
         void set_session(const std::shared_ptr<UploadSession> &session) { session_ = session; }
         void set_mapping(const std::shared_ptr<UploadSession> &s) { session_ = s; }  // 向后兼容
 
-    protected:
-        void run_internal() override;
+    private:
+        void run_internal();
 
     private:
         // 保存单个分片到临时文件

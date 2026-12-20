@@ -1,7 +1,7 @@
 #include "tracker/udp_tracker.h"
-#include "buffer/byte_buffer.h"
-#include "coroutine/runtime.h"
-#include "coroutine/sync_wait.h"
+#include "base/buffer/byte_buffer.h"
+#include "coroutine/runtime_view.h"
+#include "event/event_loop.h"
 #include "utils.h"
 #include "net/socket/socket.h"
 #include "net/runtime/network_runtime.h"
@@ -335,10 +335,22 @@ namespace yuan::net::bit_torrent
         owned_runtime_ = std::make_unique<NetworkRuntime>();
         auto runtime = owned_runtime_->runtime_view();
 
-        auto result = yuan::coroutine::sync_wait(
-            runtime,
-            announce_async(runtime, tracker_host, tracker_port, meta, local_port,
-                           uploaded, downloaded, left, event, peer_id));
+        yuan::coroutine::TaskResult<UdpTrackerResponse> result;
+        auto task = announce_async(runtime, tracker_host, tracker_port, meta, local_port,
+                                   uploaded, downloaded, left, event, peer_id);
+        auto driver = [&]() -> yuan::coroutine::Task<void> {
+            co_await runtime.schedule();
+            try {
+                result.value = co_await task;
+            } catch (...) {
+                result.error = std::current_exception();
+            }
+            result.completed = true;
+            runtime.event_loop()->quit();
+        };
+        auto driver_task = driver();
+        driver_task.resume();
+        runtime.event_loop()->loop();
 
         owned_runtime_->stop();
 
@@ -443,9 +455,21 @@ namespace yuan::net::bit_torrent
         owned_runtime_ = std::make_unique<NetworkRuntime>();
         auto runtime = owned_runtime_->runtime_view();
 
-        auto result = yuan::coroutine::sync_wait(
-            runtime,
-            scrape_async(runtime, tracker_host, tracker_port, meta));
+        yuan::coroutine::TaskResult<UdpScrapeResponse> result;
+        auto task = scrape_async(runtime, tracker_host, tracker_port, meta);
+        auto driver = [&]() -> yuan::coroutine::Task<void> {
+            co_await runtime.schedule();
+            try {
+                result.value = co_await task;
+            } catch (...) {
+                result.error = std::current_exception();
+            }
+            result.completed = true;
+            runtime.event_loop()->quit();
+        };
+        auto driver_task = driver();
+        driver_task.resume();
+        runtime.event_loop()->loop();
 
         owned_runtime_->stop();
 

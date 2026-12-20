@@ -1,8 +1,9 @@
 #ifndef __YUAN_SERVER_SERVICE_EVENT_TYPE_REGISTRATION_H__
 #define __YUAN_SERVER_SERVICE_EVENT_TYPE_REGISTRATION_H__
 
-#include "eventbus/event_type_registry.h"
+#include "base/eventbus/event_type_registry.h"
 #include "server_service_custom_events.h"
+#include "server/common/include/server_service_events.h"
 
 namespace yuan::server
 {

@@ -111,7 +111,7 @@ namespace yuan::net::websocket
         const http::ProxyRoute &route = routeIt->second;
         http::ProxyTarget target = http_proxy_->select_target_public(route);
 
-        auto *runtime = server_->runtime();
+        auto runtime = server_->runtime();
         if (!runtime) {
             client_ctx.close();
             co_return;
@@ -183,13 +183,15 @@ namespace yuan::net::websocket
             std::move(backend_session.context()),
             &server_config_,
             &client_config_,
-            this);
+            shared_from_this());
+        state->first_direction_done.reset(runtime->runtime_view());
 
         auto b2c = forward_frames(state, false, std::move(hs_result.leftover_data));
         b2c.resume();
-        b2c.detach();
 
         co_await forward_frames(state, true, std::move(client_leftover));
+        state->close_all();
+        co_await state->first_direction_done.wait();
 
         co_return;
     }
@@ -434,6 +436,9 @@ namespace yuan::net::websocket
                 state->owner->active_tunnels_.fetch_sub(1, std::memory_order_relaxed);
             }
             state->close_all();
+        }
+        if (!client_to_backend) {
+            state->first_direction_done.notify();
         }
     }
 

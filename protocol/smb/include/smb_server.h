@@ -16,7 +16,7 @@
 #include "protocol/smb_netbios.h"
 #include "protocol/smb1_negotiate.h"
 #include "protocol/smb2_codec.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "coroutine/task.h"
 #include "net/async/async_listener_host.h"
 #include "net/async/async_connection_context.h"
@@ -43,7 +43,7 @@ namespace yuan::net::smb
         void serve();
         void stop();
 
-        NetworkRuntime *runtime() const noexcept
+        NonOwningPtr<NetworkRuntime> runtime() const noexcept
         {
             return listener_.runtime();
         }

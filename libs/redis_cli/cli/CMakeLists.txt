@@ -42,7 +42,8 @@ if(NOT YREDIS_USE_READLINE AND NOT YREDIS_USE_EDITLINE)
 endif()
 
 add_executable(yredis src/main.cpp src/repl.cpp src/formatter.cpp src/input.cpp)
-target_link_libraries(yredis PUBLIC redisCli Core)
+target_link_libraries(yredis PUBLIC redisCli CoreRuntime)
+target_compile_features(yredis PUBLIC cxx_std_20)
 
 if(YREDIS_USE_READLINE)
     target_compile_definitions(yredis PUBLIC HAVE_READLINE)

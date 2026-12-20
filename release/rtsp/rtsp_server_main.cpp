@@ -68,7 +68,7 @@ int main(int argc, char **argv)
               << " max_ms=" << config.udp_retry_max_backoff_ms << '\n';
 
     server.serve();
-    const auto shutdown_check = runtime.schedule_periodic_forever(50, 50, [&runtime]() {
+    const auto shutdown_check = runtime.schedule_periodic(50, 50, [&runtime]() {
         if (!g_running) {
             runtime.stop();
         }

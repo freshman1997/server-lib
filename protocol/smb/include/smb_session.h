@@ -221,7 +221,6 @@ namespace yuan::net::smb
     private:
         uint64_t session_id_;
         std::weak_ptr<Connection> conn_owner_;
-        Connection *conn_;
         State state_ = State::connected;
         DialectRevision dialect_ = DialectRevision::SMB_2_002;
         std::atomic<uint16_t> credits_available_{ 0 };
@@ -240,6 +239,7 @@ namespace yuan::net::smb
         std::shared_ptr<SmbCrypto> crypto_;
         mutable std::mutex trees_mutex_;
         std::unordered_map<uint32_t, TreeConnection> trees_;
+        std::atomic<uint32_t> next_tree_id_{ 1 };
         std::atomic<uint64_t> next_file_id_{ 1 };
     };
 

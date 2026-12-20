@@ -1,5 +1,6 @@
-#include "coroutine/runtime.h"
-#include "net/connection/connection_handle.h"
+#include "coroutine/io_awaitable.h"
+#include "coroutine/runtime_view.h"
+#include "net/connection/connection.h"
 #include "net/handler/connection_handler.h"
 #include "net/socket/inet_address.h"
 
@@ -23,16 +24,16 @@ namespace
 
         const yuan::net::InetAddress &get_remote_address() const override
         {
-            return address_;
+            return addr_;
         }
 
         const yuan::net::InetAddress &get_local_address() const override
         {
-            return address_;
+            return addr_;
         }
 
-        void write(const yuan::buffer::ByteBuffer &) override {}
-        void write_and_flush(const yuan::buffer::ByteBuffer &) override {}
+        void write(const ::yuan::buffer::ByteBuffer &) override {}
+        void write_and_flush(const ::yuan::buffer::ByteBuffer &) override {}
         void flush() override {}
         void abort() override {}
         void close() override {}
@@ -42,61 +43,33 @@ namespace
             handler_ = std::move(handler);
         }
 
-        yuan::net::ConnectionHandler *get_connection_handler() const override
-        {
-            return handler_.get();
-        }
-
-        std::shared_ptr<yuan::net::ConnectionHandler> get_connection_handler_owner() const override
+        std::shared_ptr<yuan::net::ConnectionHandler> connection_handler() const override
         {
             return handler_;
         }
 
         void set_ssl_handler(std::shared_ptr<yuan::net::SSLHandler>) override {}
-        void on_read_event() override {}
-        void on_write_event() override {}
-        void set_event_handler(yuan::net::EventHandler *) override {}
 
     private:
-        yuan::net::InetAddress address_{"127.0.0.1", 0};
+        yuan::net::InetAddress addr_{"127.0.0.1", 8080};
         std::shared_ptr<yuan::net::ConnectionHandler> handler_;
     };
 }
 
 int main()
 {
-    auto connection = std::make_shared<FakeConnection>();
-    const auto initial_use_count = connection.use_count();
-
-    yuan::net::ConnectionHandle handle(connection);
-    if (!handle || handle.get() != connection.get() || handle.shared() != connection) {
-        std::cerr << "connection handle should keep shared owner\n";
+    yuan::net::ConnectionPtr conn = std::make_shared<FakeConnection>();
+    if (!conn || !conn->is_connected()) {
+        std::cerr << "ConnectionPtr should represent a valid connected connection\n";
         return 1;
     }
 
-    if (connection.use_count() != initial_use_count + 1) {
-        std::cerr << "connection handle should increase owner count\n";
-        return 1;
-    }
-
-    yuan::net::ConnectionView view(*connection);
-    if (!view || view.get() != connection.get() || !view->is_connected()) {
-        std::cerr << "connection view should reference current stack connection\n";
-        return 1;
-    }
-
-    connection.reset();
-    if (!handle || !handle->is_connected()) {
-        std::cerr << "connection handle should keep connection alive after caller releases shared_ptr\n";
-        return 1;
-    }
-
-    yuan::coroutine::RuntimeView runtime;
-    yuan::buffer::ByteBuffer buffer;
-    auto read_awaiter = runtime.read(handle, 1);
-    auto write_awaiter = runtime.write(handle, buffer, 1);
-    auto flush_awaiter = runtime.flush(handle, 1);
-    auto close_awaiter = runtime.close(handle);
+    yuan::coroutine::RuntimeView runtime{};
+    yuan::buffer::ByteBuffer buf;
+    auto read_awaiter = yuan::coroutine::async_read(runtime, conn, 1);
+    auto write_awaiter = yuan::coroutine::async_write(runtime, conn, buf, 1);
+    auto flush_awaiter = yuan::coroutine::async_flush(runtime, conn, 1);
+    auto close_awaiter = yuan::coroutine::async_close(runtime, conn);
     (void)read_awaiter;
     (void)write_awaiter;
     (void)flush_awaiter;

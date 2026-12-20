@@ -1,6 +1,6 @@
 #include "dns_server.h"
 #include "dns_packet.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "logger.h"
 #include "net/session/connection_context.h"
 #include <algorithm>
@@ -150,6 +150,7 @@ namespace yuan::net::dns
     void DnsServer::stop()
     {
         running_ = false;
+        session_.close();
         if (owned_runtime_) {
             owned_runtime_->stop();
         }

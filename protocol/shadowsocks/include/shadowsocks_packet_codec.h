@@ -1,7 +1,7 @@
 #ifndef __NET_SHADOWSOCKS_SHADOWSOCKS_PACKET_CODEC_H__
 #define __NET_SHADOWSOCKS_SHADOWSOCKS_PACKET_CODEC_H__
 
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "shadowsocks_protocol.h"
 
 #include <cstddef>

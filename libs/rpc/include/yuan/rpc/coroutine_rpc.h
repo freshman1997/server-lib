@@ -125,7 +125,18 @@ namespace yuan::rpc
                 return false;
             }
             std::lock_guard<std::mutex> lock(mutex_);
-            return entries_.emplace(id, Entry{handle, std::nullopt}).second;
+            return entries_.emplace(id, Entry{handle, std::nullopt, false}).second;
+        }
+
+        bool arm_or_ready(ContinuationId id)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = entries_.find(id);
+            if (it == entries_.end() || it->second.result.has_value()) {
+                return false;
+            }
+            it->second.armed = true;
+            return true;
         }
 
         bool complete(Response response)
@@ -138,9 +149,14 @@ namespace yuan::rpc
                     return false;
                 }
                 it->second.result = RpcAwaitResult{response.status, std::move(response.error), std::move(response.payload), std::move(response.metadata)};
-                handle = it->second.handle;
+                if (it->second.armed) {
+                    handle = it->second.handle;
+                    it->second.armed = false;
+                }
             }
-            handle.resume();
+            if (handle) {
+                handle.resume();
+            }
             return true;
         }
 
@@ -176,6 +192,7 @@ namespace yuan::rpc
         {
             std::coroutine_handle<> handle;
             std::optional<RpcAwaitResult> result;
+            bool armed = false;
         };
 
         std::atomic<ContinuationId> next_id_{1};
@@ -207,17 +224,18 @@ namespace yuan::rpc
                 return false;
             }
             const ContinuationId id = options_.continuation_id();
+            auto *reg = &registry_;
             const bool sent = client_.call(
                 std::move(route_),
                 std::move(payload_),
-                [this](Response response) {
-                    (void)registry_.complete(std::move(response));
+                [reg](Response response) {
+                    (void)reg->complete(std::move(response));
                 },
                 options_);
             if (!sent) {
                 (void)registry_.cancel(id, "rpc send failed");
             }
-            return true;
+            return registry_.arm_or_ready(id);
         }
 
         ResponseT await_resume()

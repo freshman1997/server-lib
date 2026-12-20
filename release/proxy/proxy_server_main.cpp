@@ -1,5 +1,5 @@
-#include "application.h"
-#include "bootstrap.h"
+#include "app/application.h"
+#include "app/bootstrap.h"
 #include "nlohmann/json.hpp"
 #include "proxy_service.h"
 #include "socks5/socks5_service.h"
@@ -363,18 +363,18 @@ int main(int argc, char **argv)
     apply_env_overrides(socks5_config);
 
     yuan::app::RuntimeContext context;
-    context.app_name = "proxy-service";
+    context.config.app_name = "proxy-service";
 
     yuan::app::Application application(context);
     auto service = std::make_shared<yuan::server::ProxyService>(config);
-    if (!application.add_typed_service<yuan::server::ProxyService>("proxy", service, "server.proxy", 1)) {
+    if (!application.add_service("proxy", service)) {
         std::cerr << "failed to register proxy service\n";
         return 1;
     }
 
     if (socks5_config.enabled) {
         auto socks5_service = std::make_shared<yuan::server::Socks5Service>(socks5_config.port, socks5_config.server_config);
-        if (!application.add_typed_service<yuan::server::Socks5Service>("socks5", socks5_service, "server.socks5", 1)) {
+        if (!application.add_service("socks5", socks5_service)) {
             std::cerr << "failed to register socks5 service\n";
             return 1;
         }

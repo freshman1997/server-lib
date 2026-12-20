@@ -2,7 +2,7 @@
 #define __NET_SOCKS5_SOCKS5_PACKET_PARSER_H__
 
 #include "socks5_protocol.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 #include <cstdint>
 #include <optional>

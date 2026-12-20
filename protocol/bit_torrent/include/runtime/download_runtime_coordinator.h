@@ -46,7 +46,7 @@ namespace yuan::net::bit_torrent
         void stop();
         void announce_now();
 
-        NatManager *get_nat_manager()
+        NonOwningPtr<NatManager> get_nat_manager()
         {
             return nat_manager_ ? &*nat_manager_ : nullptr;
         }

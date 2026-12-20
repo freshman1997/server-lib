@@ -2,8 +2,8 @@
 #include "rtsp_parser.h"
 #include "rtcp_packet.h"
 #include "rtc_packet.h"
-#include "base/utils/base64.h"
-#include "buffer/byte_buffer.h"
+#include "base/encoding/base64.h"
+#include "base/buffer/byte_buffer.h"
 
 #include "openssl/evp.h"
 

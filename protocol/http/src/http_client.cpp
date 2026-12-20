@@ -1,17 +1,14 @@
 #include "logger.h"
-#include "coroutine/runtime.h"
-#include "coroutine/sync_wait.h"
-#include "coroutine/stream_io_awaitable.h"
-#include "net/channel/channel.h"
+#include "coroutine/runtime_view.h"
+#include "coroutine/io_awaitable.h"
+#include "event/event_loop.h"
 #include "net/runtime/network_runtime.h"
-#include "net/connection/stream_transport.h"
 #include "context.h"
 #include "http_client.h"
 #include "ops/option.h"
 #include "response.h"
 #include "session.h"
 #include "net/security/openssl.h"
-#include "base/owner_ptr.h"
 
 #include <charconv>
 
@@ -106,9 +103,21 @@ namespace yuan::net::http
         owned_runtime_ = std::make_unique<net::NetworkRuntime>();
         auto rv = owned_runtime_->runtime_view();
 
-        auto response_result = yuan::coroutine::sync_wait(
-            rv,
-            do_connect_async(rv, std::move(ccb), config::connection_idle_timeout));
+        yuan::coroutine::TaskResult<HttpResponse *> response_result;
+        auto task = do_connect_async(rv, std::move(ccb), config::connection_idle_timeout);
+        auto driver = [&]() -> yuan::coroutine::Task<void> {
+            co_await rv.schedule();
+            try {
+                response_result.value = co_await task;
+            } catch (...) {
+                response_result.error = std::current_exception();
+            }
+            response_result.completed = true;
+            rv.event_loop()->quit();
+        };
+        auto driver_task = driver();
+        driver_task.resume();
+        rv.event_loop()->loop();
         auto *response = response_result && response_result.value
             ? *response_result.value
             : nullptr;
@@ -131,7 +140,7 @@ namespace yuan::net::http
             co_return nullptr;
         }
 
-        auto *loop = runtime.event_loop();
+        auto loop = runtime.event_loop();
         if (!loop) {
             LOG_ERROR("runtime must provide event loop");
             co_return nullptr;
@@ -156,13 +165,12 @@ namespace yuan::net::http
                 }
             }
 
-            auto *stream = dynamic_cast<StreamTransport *>(yuan::base::owner_ptr(conn));
-            auto *channel = stream ? stream->stream_channel() : nullptr;
-            if (!channel) {
+            const int fd = conn->native_fd();
+            if (fd < 0) {
                 co_return nullptr;
             }
 
-            auto sslHandler = ssl_module_->create_handler(channel->get_fd(), SSLHandler::SSLMode::connector_);
+            auto sslHandler = ssl_module_->create_handler(fd, SSLHandler::SSLMode::connector_);
             if (!sslHandler) {
                 co_return nullptr;
             }
@@ -183,7 +191,7 @@ namespace yuan::net::http
         httpCtx->set_mode(Mode::client);
 
         last_session_.reset();
-        auto httpSession = std::make_unique<HttpSession>(reinterpret_cast<uintptr_t>(yuan::base::owner_ptr(conn)), std::move(httpCtx), runtime);
+        auto httpSession = std::make_unique<HttpSession>(reinterpret_cast<uintptr_t>((conn).get()), std::move(httpCtx), runtime);
 
         ccb(httpSession->get_context()->get_request());
 
@@ -227,7 +235,7 @@ namespace yuan::net::http
     }
 
     yuan::coroutine::Task<HttpResponse *> HttpClient::connect_async(
-        net::NetworkRuntime::RuntimeView runtime,
+        yuan::coroutine::RuntimeView runtime,
         connected_callback ccb,
         uint32_t timeout_ms)
     {
@@ -246,9 +254,21 @@ namespace yuan::net::http
         net::NetworkRuntime runtime;
         auto rv = runtime.runtime_view();
 
-        auto result = yuan::coroutine::sync_wait(
-            rv,
-            do_connect_async(rv, std::move(ccb), timeout_ms));
+        yuan::coroutine::TaskResult<HttpResponse *> result;
+        auto task = do_connect_async(rv, std::move(ccb), timeout_ms);
+        auto driver = [&]() -> yuan::coroutine::Task<void> {
+            co_await rv.schedule();
+            try {
+                result.value = co_await task;
+            } catch (...) {
+                result.error = std::current_exception();
+            }
+            result.completed = true;
+            rv.event_loop()->quit();
+        };
+        auto driver_task = driver();
+        driver_task.resume();
+        rv.event_loop()->loop();
         co_return result && result.value ? *result.value : nullptr;
     }
 
@@ -276,7 +296,7 @@ namespace yuan::net::http
     }
 
     yuan::coroutine::Task<HttpResponseSnapshot> HttpClient::connect_snapshot_async(
-        net::NetworkRuntime::RuntimeView runtime,
+        yuan::coroutine::RuntimeView runtime,
         connected_callback ccb,
         uint32_t timeout_ms)
     {

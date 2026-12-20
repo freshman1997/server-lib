@@ -1,5 +1,5 @@
-#include "eventbus/event_bus.h"
-#include "server_runtime_host.h"
+#include "base/eventbus/event_bus.h"
+#include "server/common/include/server_runtime_host.h"
 
 #include <any>
 #include <atomic>
@@ -41,21 +41,21 @@ int main()
         });
 
     yuan::app::RuntimeContext context;
-    context.app_name = "server-runtime-test";
-    context.run_mode = yuan::app::RunMode::multi_process;
-    context.worker_threads = 8;
-    context.runtime_worker_count = 4;
-    context.worker_index = 3;
-    context.is_worker_process = true;
-    context.active_service_name = "http";
-    context.service_index = 9;
-    context.service_instance_index = 3;
-    context.service_instance_count = 4;
-    context.listener_reuse_port = true;
-    context.event_bus = bus;
+    context.config.app_name = "server-runtime-test";
+    context.config.run_mode = yuan::app::RunMode::multi_process;
+    context.config.worker_count = 8;
+    context.worker.worker_count = 4;
+    context.worker.worker_index = 3;
+    context.worker.is_worker_process = true;
+    context.service.service_name = "http";
+    context.service.service_index = 9;
+    context.service.instance_index = 3;
+    context.service.instance_count = 4;
+    context.service.listener_reuse_port = true;
+    context.services.event_bus = bus;
 
     yuan::server::ServerRuntimeHost host({ "http", "http", 18080 });
-    host.set_runtime_context(context);
+    host.on_attach(context);
 
     std::atomic_bool stop_requested{ false };
     if (!require(host.start([&]() {
@@ -102,11 +102,11 @@ int main()
 
     activated.reset();
     stopped.reset();
-    context.active_service_name = "inline-http";
-    context.service_index = 10;
+    context.service.service_name = "inline-http";
+    context.service.service_index = 10;
 
     yuan::server::ServerRuntimeHost inline_host({ "inline-http", "http", 18081 });
-    inline_host.set_runtime_context(context);
+    inline_host.on_attach(context);
 
     const auto caller_thread = std::this_thread::get_id();
     std::thread::id start_fn_thread;

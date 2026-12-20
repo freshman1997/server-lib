@@ -2,11 +2,11 @@
 #include "base/time.h"
 #include "request.h"
 #include "response.h"
-#include "app_events.h"
-#include "service_registry.h"
+#include "app/app_events.h"
+#include "app/service_registry.h"
 #include "bit_torrent/bit_torrent_http_admin.h"
 #include "server_service_custom_events.h"
-#include "server_service_events.h"
+#include "server/common/include/server_service_events.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -146,9 +146,9 @@ namespace yuan::server
     nlohmann::json DownloaderDashboard::build_dashboard_base_snapshot() const
     {
         nlohmann::json out;
-        out["app_name"] = runtime_context_.app_name;
-        out["worker_index"] = runtime_context_.worker_index;
-        out["service_count"] = runtime_context_.service_registry ? runtime_context_.service_registry->list_services().size() : 0;
+        out["app_name"] = runtime_context_.config.app_name;
+        out["worker_index"] = runtime_context_.worker.worker_index;
+        out["service_count"] = runtime_context_.services.service_registry ? runtime_context_.services.service_registry->list_services().size() : 0;
 
         std::lock_guard<std::mutex> lock(dashboard_mutex_);
         out["last_event_ms"] = dashboard_snapshot_.last_event_ms;
@@ -199,7 +199,7 @@ namespace yuan::server
     void DownloaderDashboard::publish_dashboard_snapshot()
     {
         auto out = build_dashboard_base_snapshot();
-        out["bt"] = build_bit_torrent_overview(runtime_context_.service_registry.get(),
+        out["bt"] = build_bit_torrent_overview(runtime_context_.services.service_registry.get(),
                                                 bit_torrent_dashboard_counters());
         out["bt_task_history"] = out["bt"]["task_history"];
         out["bt"].erase("task_history");
@@ -279,7 +279,7 @@ namespace yuan::server
             }
 
             auto out = build_dashboard_base_snapshot();
-            out["bt"] = build_bit_torrent_overview(runtime_context_.service_registry.get(),
+            out["bt"] = build_bit_torrent_overview(runtime_context_.services.service_registry.get(),
                                                     bit_torrent_dashboard_counters(),
                                                     [this](double speed) { record_bit_torrent_download_speed(speed); });
             out["bt_task_history"] = out["bt"]["task_history"];
@@ -289,7 +289,7 @@ namespace yuan::server
         });
 
         install_bit_torrent_admin_routes(*server_,
-            runtime_context_.service_registry.get(),
+            runtime_context_.services.service_registry.get(),
             [this](yuan::net::http::HttpRequest *req, yuan::net::http::HttpResponse *resp) {
                 return authorize_admin(req, resp);
             },
@@ -298,12 +298,12 @@ namespace yuan::server
     void DownloaderDashboard::subscribe_dashboard_events()
     {
         unsubscribe_dashboard_events();
-        if (!runtime_context_.event_bus) {
+        if (!runtime_context_.services.event_bus) {
             return;
         }
 
         auto add_counter_subscription = [this](const std::string &event_name) {
-            auto token = runtime_context_.event_bus->subscribe(event_name, [this, event_name](const yuan::eventbus::Event &) {
+            auto token = runtime_context_.services.event_bus->subscribe(event_name, [this, event_name](const yuan::eventbus::Event &) {
                 const auto ts = now_ms();
                 std::lock_guard<std::mutex> lock(dashboard_mutex_);
                 ++event_counters_[event_name];
@@ -345,7 +345,7 @@ namespace yuan::server
             }
         };
 
-        auto token_activated = runtime_context_.event_bus->subscribe(yuan::server::events::service_activated,
+        auto token_activated = runtime_context_.services.event_bus->subscribe(yuan::server::events::service_activated,
             [service_lifecycle_handler](const yuan::eventbus::Event &event) {
                 service_lifecycle_handler(true, event);
             });
@@ -354,7 +354,7 @@ namespace yuan::server
             event_tokens_.push_back(token_activated);
         }
 
-        auto token_stopped = runtime_context_.event_bus->subscribe(yuan::server::events::service_stopped,
+        auto token_stopped = runtime_context_.services.event_bus->subscribe(yuan::server::events::service_stopped,
             [service_lifecycle_handler](const yuan::eventbus::Event &event) {
                 service_lifecycle_handler(false, event);
             });
@@ -363,7 +363,7 @@ namespace yuan::server
             event_tokens_.push_back(token_stopped);
         }
 
-        auto token_bt_peer = runtime_context_.event_bus->subscribe(yuan::server::events::bittorrent_peer_connected,
+        auto token_bt_peer = runtime_context_.services.event_bus->subscribe(yuan::server::events::bittorrent_peer_connected,
             [this](const yuan::eventbus::Event &event) {
                 if (const auto *payload = std::any_cast<yuan::server::BitTorrentPeerEvent>(&event.payload)) {
                     std::lock_guard<std::mutex> lock(dashboard_mutex_);
@@ -380,7 +380,7 @@ namespace yuan::server
             event_tokens_.push_back(token_bt_peer);
         }
 
-        auto token_bt_piece = runtime_context_.event_bus->subscribe(yuan::server::events::bittorrent_piece_completed,
+        auto token_bt_piece = runtime_context_.services.event_bus->subscribe(yuan::server::events::bittorrent_piece_completed,
             [this](const yuan::eventbus::Event &event) {
                 if (const auto *payload = std::any_cast<yuan::server::BitTorrentPieceEvent>(&event.payload)) {
                     std::lock_guard<std::mutex> lock(dashboard_mutex_);
@@ -398,7 +398,7 @@ namespace yuan::server
             event_tokens_.push_back(token_bt_piece);
         }
 
-        auto token_bt_done = runtime_context_.event_bus->subscribe(yuan::server::events::bittorrent_torrent_completed,
+        auto token_bt_done = runtime_context_.services.event_bus->subscribe(yuan::server::events::bittorrent_torrent_completed,
             [this](const yuan::eventbus::Event &event) {
                 if (const auto *payload = std::any_cast<yuan::server::BitTorrentTorrentEvent>(&event.payload)) {
                     std::lock_guard<std::mutex> lock(dashboard_mutex_);
@@ -420,14 +420,14 @@ namespace yuan::server
 
     void DownloaderDashboard::unsubscribe_dashboard_events()
     {
-        if (!runtime_context_.event_bus) {
+        if (!runtime_context_.services.event_bus) {
             event_tokens_.clear();
             return;
         }
 
         for (auto token : event_tokens_) {
             if (token != 0) {
-                runtime_context_.event_bus->unsubscribe(token);
+                runtime_context_.services.event_bus->unsubscribe(token);
             }
         }
         event_tokens_.clear();

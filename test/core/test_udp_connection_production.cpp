@@ -1,8 +1,7 @@
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "net/acceptor/datagram_endpoint.h"
 #include "net/acceptor/udp/udp_instance.h"
 #include "net/connection/connection_factory.h"
-#include "net/connection/datagram_transport.h"
 #include "net/connection/udp_connection.h"
 #include "net/socket/inet_address.h"
 #include "timer/timer_manager.h"
@@ -18,8 +17,8 @@ namespace
     void check(bool condition, const char *message)
     {
         if (!condition) {
+            std::cerr << "FAIL: " << message << '\n';
             ++g_failed;
-            std::cerr << message << '\n';
         }
     }
 
@@ -43,13 +42,6 @@ namespace
         {
         }
 
-        int send_datagram(const std::shared_ptr<yuan::net::Connection> &conn, const yuan::buffer::ByteBuffer &buff) override
-        {
-            last_connection = conn;
-            sent += std::string(buff.readable_span().begin(), buff.readable_span().end());
-            return fail_send ? -1 : static_cast<int>(buff.readable_bytes());
-        }
-
         int send_datagram(const yuan::net::InetAddress &addr, const yuan::buffer::ByteBuffer &buff) override
         {
             last_address = addr;
@@ -57,15 +49,13 @@ namespace
             return fail_send ? -1 : static_cast<int>(buff.readable_bytes());
         }
 
-        yuan::net::Channel *endpoint_channel() const override { return nullptr; }
-        void update_endpoint_channel() override { ++updates; }
+        void request_write_event() override { ++updates; }
         yuan::timer::TimerManager *endpoint_timer_manager() const override { return timer_manager_; }
 
         bool fail_send = false;
         int updates = 0;
         std::string sent;
         yuan::net::InetAddress last_address;
-        std::shared_ptr<yuan::net::Connection> last_connection;
         yuan::timer::TimerManager *timer_manager_ = nullptr;
     };
 
@@ -93,16 +83,15 @@ namespace
     }
 
     std::shared_ptr<yuan::net::UdpConnection> make_udp_connection(yuan::net::UdpInstance &instance,
-                                                                  CountingHandler &handler,
+                                                                  std::shared_ptr<CountingHandler> handler,
                                                                   const yuan::net::InetAddress &peer)
     {
         auto conn = yuan::net::create_datagram_connection(peer);
         auto udp = std::dynamic_pointer_cast<yuan::net::UdpConnection>(conn);
-        auto datagram = std::dynamic_pointer_cast<yuan::net::DatagramTransport>(conn);
-        check(udp != nullptr && datagram != nullptr, "should create concrete UDP datagram connection");
-        conn->set_connection_handler(yuan::net::make_non_owning_handler(handler));
-        datagram->attach_datagram_instance(&instance);
-        datagram->set_datagram_state(yuan::net::ConnectionState::connected);
+        check(udp != nullptr, "should create concrete UDP datagram connection");
+        conn->set_connection_handler(std::move(handler));
+        udp->attach_instance(&instance);
+        udp->set_state(yuan::net::ConnectionState::connected);
         return udp;
     }
 
@@ -116,7 +105,7 @@ namespace
         instance.set_options(options);
 
         const yuan::net::InetAddress peer("127.0.0.1", 53001);
-        CountingHandler handler;
+        auto handler = std::make_shared<CountingHandler>();
         auto udp = make_udp_connection(instance, handler, peer);
 
         check(udp->get_remote_address() == peer, "UDP remote address should be peer address");
@@ -142,7 +131,7 @@ namespace
         options.idle_check_interval_ms = 0;
         instance.set_options(options);
 
-        CountingHandler handler;
+        auto handler = std::make_shared<CountingHandler>();
         auto udp = make_udp_connection(instance, handler, yuan::net::InetAddress("127.0.0.1", 53002));
         udp->write(make_buffer("abcd"));
         udp->write(make_buffer("ef"));
@@ -165,14 +154,14 @@ namespace
         options.idle_check_interval_ms = 0;
         instance.set_options(options);
 
-        CountingHandler handler;
+        auto handler = std::make_shared<CountingHandler>();
         auto udp = make_udp_connection(instance, handler, yuan::net::InetAddress("127.0.0.1", 53003));
         udp->write_and_flush(make_buffer("boom"));
 
         const auto metrics = instance.metrics();
         check(metrics.send_errors >= 1, "UDP metrics should count send errors");
         check(udp->get_connection_state() == yuan::net::ConnectionState::closed, "non-retryable send error should abort connection");
-        check(handler.closes == 1, "send error abort should notify close once");
+        check(handler->closes == 1, "send error abort should notify close once");
     }
 }
 

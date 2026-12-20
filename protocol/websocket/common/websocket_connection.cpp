@@ -1,5 +1,4 @@
 #include "websocket_connection.h"
-#include "base/owner_ptr.h"
 #include "base/time.h"
 #include "handshake.h"
 #include "net/connection/connection.h"
@@ -37,7 +36,7 @@ namespace yuan::net::websocket
     void WebSocketConnection::bind_connection(const std::shared_ptr<Connection> &conn)
     {
         conn_owner_ = conn;
-        conn_ = yuan::base::owner_ptr(conn);
+        conn_ = (conn).get();
     }
 
     void WebSocketConnection::set_config(WebSocketConfigManager * config)
@@ -154,7 +153,7 @@ namespace yuan::net::websocket
 
     void WebSocketConnection::mark_connected()
     {
-        const uint32_t now = base::time::now();
+        const uint32_t now = base::time::steady_now_ms();
         last_read_time_ = now;
         last_write_time_ = now;
         last_ping_time_ = 0;
@@ -175,7 +174,7 @@ namespace yuan::net::websocket
         uint32_t interval = config_->get_heart_beat_interval();
         if (interval > 0) {
             auto weak = weak_self();
-            heartbeat_timer_ = runtime->schedule_periodic_forever(interval, interval, [weak]() {
+            heartbeat_timer_ = runtime->schedule_periodic(interval, interval, [weak]() {
                 if (auto self = weak.lock()) {
                     if (self->conn_ && self->state_ == State::connected_) {
                         self->check_pong_deadline();
@@ -230,7 +229,7 @@ namespace yuan::net::websocket
 
     FrameDispatchResult WebSocketConnection::dispatch_frames(const std::shared_ptr<Connection> &conn)
     {
-        return dispatch_frames(yuan::base::owner_ptr(conn));
+        return dispatch_frames((conn).get());
     }
 
     WebSocketHandshaker &WebSocketConnection::handshaker()
@@ -327,7 +326,7 @@ namespace yuan::net::websocket
             return false;
         }
         if (now_ms == 0) {
-            now_ms = base::time::now();
+            now_ms = base::time::steady_now_ms();
         }
         return now_ms >= close_deadline_ms_;
     }
@@ -411,7 +410,7 @@ namespace yuan::net::websocket
         close_sent_ = true;
         state_ = State::closing_;
         const uint32_t timeout = close_handshake_timeout_ms_ == 0 ? DEFAULT_CLOSE_HANDSHAKE_TIMEOUT_MS : close_handshake_timeout_ms_;
-        close_deadline_ms_ = base::time::now() + timeout;
+        close_deadline_ms_ = base::time::steady_now_ms() + timeout;
         schedule_close_deadline_timer();
     }
 
@@ -421,24 +420,24 @@ namespace yuan::net::websocket
         state_ = State::closing_;
         if (close_deadline_ms_ == 0) {
             const uint32_t timeout = close_handshake_timeout_ms_ == 0 ? DEFAULT_CLOSE_HANDSHAKE_TIMEOUT_MS : close_handshake_timeout_ms_;
-            close_deadline_ms_ = base::time::now() + timeout;
+            close_deadline_ms_ = base::time::steady_now_ms() + timeout;
             schedule_close_deadline_timer();
         }
     }
 
     void WebSocketConnection::mark_read_activity()
     {
-        last_read_time_ = base::time::now();
+        last_read_time_ = base::time::steady_now_ms();
     }
 
     void WebSocketConnection::mark_write_activity()
     {
-        last_write_time_ = base::time::now();
+        last_write_time_ = base::time::steady_now_ms();
     }
 
     void WebSocketConnection::mark_ping_sent()
     {
-        last_ping_time_ = base::time::now();
+        last_ping_time_ = base::time::steady_now_ms();
         if (config_) {
             const uint32_t timeout = config_->get_heat_beat_timeout();
             pong_deadline_ms_ = timeout > 0 ? last_ping_time_ + timeout : 0;
@@ -447,13 +446,13 @@ namespace yuan::net::websocket
 
     void WebSocketConnection::mark_pong_received()
     {
-        last_pong_time_ = base::time::now();
+        last_pong_time_ = base::time::steady_now_ms();
         pong_deadline_ms_ = 0;
     }
 
     void WebSocketConnection::check_pong_deadline()
     {
-        if (pong_deadline_ms_ != 0 && base::time::now() >= pong_deadline_ms_) {
+        if (pong_deadline_ms_ != 0 && base::time::steady_now_ms() >= pong_deadline_ms_) {
             force_close();
         }
     }
@@ -514,7 +513,7 @@ namespace yuan::net::websocket
 
     void WebSocketConnection::send_ping_frame_to(const std::shared_ptr<Connection> &conn)
     {
-        send_ping_frame_to(yuan::base::owner_ptr(conn));
+        send_ping_frame_to((conn).get());
     }
 
     void WebSocketConnection::send_pong_frame_to(Connection * conn, const ::yuan::buffer::ByteBuffer & payload)
@@ -531,7 +530,7 @@ namespace yuan::net::websocket
 
     void WebSocketConnection::send_pong_frame_to(const std::shared_ptr<Connection> &conn, const ::yuan::buffer::ByteBuffer &payload)
     {
-        send_pong_frame_to(yuan::base::owner_ptr(conn), payload);
+        send_pong_frame_to((conn).get(), payload);
     }
 
     void WebSocketConnection::send_close_frame_to(Connection * conn, uint16_t code)
@@ -555,7 +554,7 @@ namespace yuan::net::websocket
 
     void WebSocketConnection::send_close_frame_to(const std::shared_ptr<Connection> &conn, uint16_t code)
     {
-        send_close_frame_to(yuan::base::owner_ptr(conn), code);
+        send_close_frame_to((conn).get(), code);
     }
 
     std::vector< ::yuan::buffer::ByteBuffer> *WebSocketConnection::get_output_buffers()

@@ -1,17 +1,16 @@
-#include "coroutine/runtime.h"
-#include "coroutine/sync_wait.h"
+#include "base/time.h"
+#include "coroutine/runtime_view.h"
+#include "coroutine/io_awaitable.h"
+#include "coroutine_test_helper.h"
 #include "coroutine/task.h"
 #include "net/async/async_client_session.h"
 #include "net/async/async_listener_host.h"
 #include "net/acceptor/datagram_endpoint.h"
 #include "net/acceptor/udp/udp_instance.h"
 #include "net/connection/connection_factory.h"
-#include "net/connection/connection_handle.h"
-#include "net/connection/datagram_transport.h"
-#include "net/connection/stream_transport.h"
+#include "net/connection/tcp_connection.h"
 #include "net/connection/udp_connection.h"
 #include "net/runtime/network_runtime.h"
-#include "net/channel/channel.h"
 #include "net/socket/inet_address.h"
 #include "net/socket/socket.h"
 #include "timer/wheel_timer_manager.h"
@@ -198,13 +197,6 @@ namespace
         {
         }
 
-        int send_datagram(const std::shared_ptr<yuan::net::Connection> &conn, const yuan::buffer::ByteBuffer &buff) override
-        {
-            (void)conn;
-            sent += std::string(buff.readable_span().begin(), buff.readable_span().end());
-            return static_cast<int>(buff.readable_bytes());
-        }
-
         int send_datagram(const yuan::net::InetAddress &addr, const yuan::buffer::ByteBuffer &buff) override
         {
             (void)addr;
@@ -212,8 +204,7 @@ namespace
             return static_cast<int>(buff.readable_bytes());
         }
 
-        yuan::net::Channel *endpoint_channel() const override { return nullptr; }
-        void update_endpoint_channel() override { ++updates; }
+        void request_write_event() override { ++updates; }
         yuan::timer::TimerManager *endpoint_timer_manager() const override { return timer_manager_; }
 
         std::string sent;
@@ -238,20 +229,18 @@ namespace
 
         auto conn = yuan::net::create_stream_connection("127.0.0.1", 65000, fd);
         check(conn != nullptr, "accepted connection factory should create connection");
-        auto stream = std::dynamic_pointer_cast<yuan::net::StreamTransport>(conn);
-        auto *channel = stream ? stream->stream_channel() : nullptr;
-        check(channel != nullptr, "accepted connection should expose stream channel");
+        auto tcp = std::dynamic_pointer_cast<yuan::net::TcpConnection>(conn);
+        check(tcp != nullptr, "accepted connection should be TcpConnection");
 
-        if (channel) {
-            check((channel->get_events() & yuan::net::Channel::READ_EVENT) != 0,
+        if (tcp) {
+            check(yuan::net::has_event(tcp->watched_events(), yuan::net::IoEvent::read),
                   "accepted connection should start with read interest");
-            check((channel->get_events() & yuan::net::Channel::WRITE_EVENT) == 0,
+            check(!yuan::net::has_event(tcp->watched_events(), yuan::net::IoEvent::write),
                   "accepted idle connection should not start with write interest");
 
-            channel->enable_write();
             conn->flush();
-            check((channel->get_events() & yuan::net::Channel::WRITE_EVENT) == 0,
-                  "idle flush should clear stale write interest");
+            check(!yuan::net::has_event(tcp->watched_events(), yuan::net::IoEvent::write),
+                  "idle flush should keep write interest disabled");
         }
 
         if (conn) {
@@ -333,7 +322,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "tcp close semantics coroutine should return 0");
 
@@ -404,7 +393,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "large drain coroutine should return 0");
 
@@ -501,7 +490,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "half-close coroutine should return 0");
 
@@ -539,10 +528,8 @@ namespace
             }
 
             if (auto conn = ctx.connection()) {
-                if (auto stream = std::dynamic_pointer_cast<yuan::net::StreamTransport>(conn)) {
-                    if (auto *channel = stream->stream_channel()) {
-                        set_send_buffer(channel->get_fd(), 4096);
-                    }
+                if (conn->native_fd() >= 0) {
+                    set_send_buffer(conn->native_fd(), 4096);
                 }
             }
 
@@ -697,7 +684,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "idempotent close coroutine should return 0");
         if (srv.joinable()) {
@@ -709,9 +696,9 @@ namespace
     {
         std::cout << "  [TcpConnection] close while connecting resumes\n";
 
-        auto socket = std::make_unique<yuan::net::Socket>("127.0.0.1", 9);
-        check(socket->valid(), "connecting close test socket should be valid");
-        auto conn = yuan::net::create_stream_connection(socket.release());
+        yuan::net::Socket socket("127.0.0.1", 9);
+        check(socket.valid(), "connecting close test socket should be valid");
+        auto conn = yuan::net::create_stream_connection(std::move(socket));
         check(conn != nullptr, "connecting close test should create connection");
         check(conn->get_connection_state() == yuan::net::ConnectionState::connecting,
               "new stream connection should start in connecting state");
@@ -722,9 +709,8 @@ namespace
         auto test_fn = [&](yuan::coroutine::RuntimeView view)->yuan::coroutine::Task<int>
         {
             co_await view.schedule();
-            yuan::net::ConnectionHandle handle(conn);
-            view.register_connection(conn, nullptr);
-            auto status = co_await view.close(handle);
+            runtime.register_connection(conn, nullptr);
+            auto status = co_await yuan::coroutine::async_close(view, conn);
             check(status == yuan::coroutine::IoStatus::success,
                   "close while connecting should resume close awaiter");
             check(conn->get_connection_state() == yuan::net::ConnectionState::closing ||
@@ -733,7 +719,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "close while connecting coroutine should return 0");
     }
@@ -742,18 +728,23 @@ namespace
     {
         std::cout << "  [UdpConnection] close/abort/idle close semantics\n";
 
+        yuan::base::time::test::set_steady_ms(1000);
         yuan::timer::WheelTimerManager timers;
         FakeDatagramEndpoint endpoint(&timers);
         yuan::net::UdpInstance instance(&endpoint);
+        yuan::net::UdpConnectionOptions opts;
+        opts.idle_check_interval_ms = 100;
+        opts.idle_timeout_checks = 2;
+        instance.set_options(opts);
         const yuan::net::InetAddress peer("127.0.0.1", 53000);
 
         auto graceful = yuan::net::create_datagram_connection(peer);
-        auto graceful_datagram = std::dynamic_pointer_cast<yuan::net::DatagramTransport>(graceful);
-        check(graceful != nullptr && graceful_datagram != nullptr, "should create UDP datagram connection");
-        CountingConnectionHandler graceful_handler;
-        graceful->set_connection_handler(yuan::net::make_non_owning_handler(graceful_handler));
-        graceful_datagram->attach_datagram_instance(&instance);
-        graceful_datagram->set_datagram_state(yuan::net::ConnectionState::connected);
+        auto graceful_udp = std::dynamic_pointer_cast<yuan::net::UdpConnection>(graceful);
+        check(graceful != nullptr && graceful_udp != nullptr, "should create UDP datagram connection");
+        auto graceful_handler = std::make_shared<CountingConnectionHandler>();
+        graceful->set_connection_handler(graceful_handler);
+        graceful_udp->attach_instance(&instance);
+        graceful_udp->set_state(yuan::net::ConnectionState::connected);
         yuan::buffer::ByteBuffer queued;
         queued.append("queued", 6);
         graceful->write(queued);
@@ -762,15 +753,15 @@ namespace
         check(graceful->get_connection_state() == yuan::net::ConnectionState::closing,
               "UDP graceful close should enter closing state before cleanup");
         graceful->close();
-        check(graceful_handler.closes == 1, "UDP graceful close should notify once");
+        check(graceful_handler->closes == 1, "UDP graceful close should notify once");
 
         endpoint.sent.clear();
         auto aborted = yuan::net::create_datagram_connection(peer);
-        auto aborted_datagram = std::dynamic_pointer_cast<yuan::net::DatagramTransport>(aborted);
-        CountingConnectionHandler abort_handler;
-        aborted->set_connection_handler(yuan::net::make_non_owning_handler(abort_handler));
-        aborted_datagram->attach_datagram_instance(&instance);
-        aborted_datagram->set_datagram_state(yuan::net::ConnectionState::connected);
+        auto aborted_udp = std::dynamic_pointer_cast<yuan::net::UdpConnection>(aborted);
+        auto abort_handler = std::make_shared<CountingConnectionHandler>();
+        aborted->set_connection_handler(abort_handler);
+        aborted_udp->attach_instance(&instance);
+        aborted_udp->set_state(yuan::net::ConnectionState::connected);
         yuan::buffer::ByteBuffer drop;
         drop.append("drop", 4);
         aborted->write(drop);
@@ -779,22 +770,23 @@ namespace
         check(endpoint.sent.empty(), "UDP abort should discard queued datagram");
         check(aborted->get_connection_state() == yuan::net::ConnectionState::closed,
               "UDP abort should move directly to closed state");
-        check(abort_handler.closes == 1, "UDP abort followed by close should notify once");
+        check(abort_handler->closes == 1, "UDP abort followed by close should notify once");
 
         auto idle = yuan::net::create_datagram_connection(peer);
-        auto idle_datagram = std::dynamic_pointer_cast<yuan::net::DatagramTransport>(idle);
-        CountingConnectionHandler idle_handler;
-        idle->set_connection_handler(yuan::net::make_non_owning_handler(idle_handler));
-        idle_datagram->attach_datagram_instance(&instance);
-        idle_datagram->set_datagram_state(yuan::net::ConnectionState::connected);
         auto idle_udp = std::dynamic_pointer_cast<yuan::net::UdpConnection>(idle);
+        auto idle_handler = std::make_shared<CountingConnectionHandler>();
+        idle->set_connection_handler(idle_handler);
+        idle_udp->attach_instance(&instance);
+        idle_udp->set_state(yuan::net::ConnectionState::connected);
         check(idle_udp != nullptr, "idle test should have concrete UDP connection");
-        idle_udp->on_timer(nullptr);
-        idle_udp->on_timer(nullptr);
-        idle_udp->on_timer(nullptr);
+        for (int i = 0; i < 4; ++i) {
+            yuan::base::time::test::advance_steady_ms(100);
+            (&timers)->run_due_timers();
+        }
         check(idle->get_connection_state() == yuan::net::ConnectionState::closing,
               "UDP idle expiry should use graceful close state");
-        check(idle_handler.closes == 1, "UDP idle close should notify once");
+        check(idle_handler->closes == 1, "UDP idle close should notify once");
+        yuan::base::time::test::reset();
     }
 }
 

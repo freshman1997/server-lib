@@ -3,7 +3,7 @@
 #include "connection/ssh_channel.h"
 #include "connection/ssh_connection_manager.h"
 #include "ssh_session.h"
-#include "coroutine/stream_io_awaitable.h"
+#include "coroutine/io_awaitable.h"
 #include "coroutine/runtime_view.h"
 
 namespace yuan::net::ssh

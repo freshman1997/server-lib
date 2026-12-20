@@ -4,7 +4,7 @@ project(BitTorrentProto)
 FILE(GLOB_RECURSE BIT_TORRENT_SRC "./src/*.cpp")
 
 add_library(BitTorrentProto ${BIT_TORRENT_SRC})
-target_link_libraries(BitTorrentProto PUBLIC Core HttpProto)
+target_link_libraries(BitTorrentProto PUBLIC CoreRuntime HttpProto)
 if (WIN32)
     target_link_libraries(BitTorrentProto PUBLIC iphlpapi)
 endif()

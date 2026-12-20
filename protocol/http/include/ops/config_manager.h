@@ -5,14 +5,19 @@
 #include <vector>
 #include <memory>
 
-#include "singleton/singleton.h"
 #include "nlohmann/json.hpp"
 
 namespace yuan::net::http 
 {
-    class HttpConfigManager : public singleton::Singleton<HttpConfigManager>, public std::enable_shared_from_this<HttpConfigManager>
+    class HttpConfigManager : public std::enable_shared_from_this<HttpConfigManager>
     {
     public:
+        static std::shared_ptr<HttpConfigManager> get_instance()
+        {
+            static auto instance = std::make_shared<HttpConfigManager>();
+            return instance;
+        }
+
         HttpConfigManager();
 
     public:

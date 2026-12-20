@@ -1,5 +1,5 @@
-#include "coroutine/runtime.h"
-#include "coroutine/sync_wait.h"
+#include "core/coroutine_test_helper.h"
+#include "coroutine/runtime_view.h"
 #include "event/event_loop.h"
 #include "net/poller/select_poller.h"
 #include "timer/wheel_timer_manager.h"
@@ -234,7 +234,7 @@ void test_udp_tracker_runtime_announce_async()
     yuan::coroutine::RuntimeView runtime(&loop, &timer_manager);
 
     UdpTracker tracker;
-    const auto response = yuan::coroutine::sync_wait(
+    const auto response = yuan::test::run_task(
         runtime,
         tracker.announce_async(runtime, "127.0.0.1", port, meta, 6881));
 

@@ -7,7 +7,7 @@ add_executable(release_webrtc_server
     webrtc_server_main.cpp
 )
 target_compile_features(release_webrtc_server PUBLIC cxx_std_20)
-target_link_libraries(release_webrtc_server PUBLIC Core WebrtcProto)
+target_link_libraries(release_webrtc_server PUBLIC CoreRuntime WebrtcProto)
 target_include_directories(release_webrtc_server PUBLIC
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/protocol/webrtc/include"

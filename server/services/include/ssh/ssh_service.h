@@ -2,24 +2,24 @@
 #define __SERVER_SSH_SERVICE_H__
 
 #include "ssh.h"
-#include "server/proxy/include/server_runtime_host.h"
-#include "service.h"
+#include "server/common/include/server_runtime_host.h"
+#include "app/service.h"
 
 #include <memory>
 
 namespace yuan::server
 {
 
-    class SshService : public yuan::app::Service, public yuan::app::RuntimeContextAwareService
+    class SshService : public yuan::app::Service
     {
     public:
         explicit SshService(int port, yuan::net::ssh::SshServerConfig config = {});
         ~SshService() override;
 
         bool init() override;
-        void start() override;
+        bool start() override;
         bool stop() override;
-        void set_runtime_context(const yuan::app::RuntimeContext &context) override;
+        void on_attach(const yuan::app::RuntimeContext &context) override;
 
         yuan::net::ssh::SshServer &server();
         const yuan::net::ssh::SshServer &server() const;
@@ -32,7 +32,7 @@ namespace yuan::server
         std::unique_ptr<yuan::net::ssh::SshServer> server_;
         yuan::net::ssh::SshHandler *handler_ = nullptr;
         ServerRuntimeHost host_;
-        yuan::net::NetworkRuntime *shared_runtime_ = nullptr;
+        yuan::NonOwningPtr<yuan::net::NetworkRuntime> shared_runtime_ = nullptr;
     };
 }
 

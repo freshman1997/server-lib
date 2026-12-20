@@ -1,6 +1,6 @@
 #include "helloworld.h"
-#include "api/api.h"
-#include "app_events.h"
+#include "base/api.h"
+#include "app/app_events.h"
 #include "plugin/plugin_events.h"
 #include "plugin/plugin_permission.h"
 
@@ -291,7 +291,7 @@ bool HelloWorldPlugin::on_init(const yuan::plugin::PluginContext &context)
         try {
             const auto &appEvent = std::any_cast<const yuan::app::ApplicationEvent &>(event.payload);
             std::cout << "receive app started event: " << appEvent.app_name
-                      << " workers=" << appEvent.worker_threads << "\n";
+                      << " workers=" << appEvent.worker_count << "\n";
         } catch (const std::bad_any_cast &) {
             std::cout << "receive event with unexpected payload\n";
         }

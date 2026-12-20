@@ -4,8 +4,8 @@
 #include "filesync_scan.h"
 #include "filesync_transfer.h"
 
-#include "buffer/byte_buffer.h"
-#include "coroutine/runtime_view.hpp"
+#include "base/buffer/byte_buffer.h"
+#include "coroutine/runtime_view.h"
 #include "coroutine/task.h"
 #include "net/runtime/network_runtime.h"
 #include "net/session/stream_client_session.h"
@@ -116,7 +116,9 @@ private:
 
     static void on_connected(yuan::net::ConnectionContext& context) {
         context.set_max_packet_size(limits::network_packet_size);
-        context.native_handle()->set_max_output_buffer_size(limits::network_output_buffer_size);
+        if (const auto connection = context.connection()) {
+            connection->set_max_output_buffer_size(limits::network_output_buffer_size);
+        }
     }
     void on_close(yuan::net::ConnectionContext& context) { inbound_.erase(context.connection_id()); }
 
@@ -243,8 +245,9 @@ private:
                 co_return result;
             }
             if (buffer.size() > protocol::max_control_buffer) throw std::runtime_error("sync control buffer exceeds limit");
-            auto packet = co_await session.read_async();
-            const auto span = packet.readable_span();
+            const auto result = co_await yuan::coroutine::async_read(session.runtime_view(), session.context().connection());
+            if (result.status != yuan::coroutine::IoStatus::success) throw std::runtime_error("peer read failed");
+            const auto span = result.data.readable_span();
             if (span.empty()) throw std::runtime_error("peer closed");
             buffer.append(span.begin(), span.end());
         }
@@ -274,7 +277,7 @@ private:
             if (output.empty()) break;
             auto context = session.context();
             if (!context.try_append_output(output)) throw std::runtime_error("filesync output buffer full");
-            const auto result = co_await session.runtime_view().flush(context.shared_handle());
+            const auto result = co_await yuan::coroutine::async_flush(session.runtime_view(), context.connection());
             if (result.status != yuan::coroutine::IoStatus::success) {
                 throw std::runtime_error("filesync output flush failed");
             }
@@ -289,9 +292,11 @@ private:
         running_ = true;
         try {
             if (!client_) client_ = std::make_shared<yuan::net::StreamClientSession>();
-            if (!client_->is_connected() && !co_await client_->connect_async(runtime_.runtime_view().raw(), config_.peer_host, config_.peer_port, 0)) throw std::runtime_error("connect failed");
+            if (!client_->is_connected() && !co_await client_->connect_async(runtime_, config_.peer_host, config_.peer_port, 0)) throw std::runtime_error("connect failed");
             client_->context().set_max_packet_size(limits::network_packet_size);
-            client_->context().native_handle()->set_max_output_buffer_size(limits::network_output_buffer_size);
+            if (const auto connection = client_->context().connection()) {
+                connection->set_max_output_buffer_size(limits::network_output_buffer_size);
+            }
             const auto manifest = scan::paths(config_);
             SessionLineWriter manifest_writer(*client_);
             manifest_writer.write_line("HELLO filesync/4 " + quote_token(config_.token));
@@ -314,7 +319,7 @@ private:
                 if (co_await line(*client_, buffer) != "READY") throw std::runtime_error("peer did not finish receive-only sync");
                 auto context = client_->context();
                 if (!context.try_append_output("OK\n")) throw std::runtime_error("filesync output buffer full");
-                const auto flush_result = co_await client_->runtime_view().flush(context.shared_handle());
+                const auto flush_result = co_await yuan::coroutine::async_flush(client_->runtime_view(), context.connection());
                 if (flush_result.status != yuan::coroutine::IoStatus::success) throw std::runtime_error("filesync final acknowledgement failed");
                 config::save_state(config_, manifest);
                 observed_manifest_ = scan::paths(config_);

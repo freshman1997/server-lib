@@ -1,4 +1,4 @@
-#include "platform/native_platform.h"
+#include "base/platform.h"
 
 #include <cstdlib>
 #include <iostream>

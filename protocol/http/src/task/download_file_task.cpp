@@ -1,6 +1,6 @@
 #include "task/download_file_task.h"
 #include "logger.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 #include <cstdio>
 #include <filesystem>
 

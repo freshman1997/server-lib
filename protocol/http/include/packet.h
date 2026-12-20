@@ -1,13 +1,12 @@
 #ifndef __NET_HTTP_PACKET_H__
 #define __NET_HTTP_PACKET_H__
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "content_type.h"
 #include "content/types.h"
 #include "http_headers.h"
 #include "packet_parser.h"
 #include "response_code.h"
 #include "task/task.h"
-#include "base/owner_ptr.h"
 
 #include <string>
 #include <string_view>
@@ -133,7 +132,7 @@ namespace yuan::net::http
 
         Content *get_body_content() const
         {
-            return yuan::base::owner_ptr(body_content_);
+            return (body_content_).get();
         }
 
         bool good() const
@@ -222,7 +221,7 @@ namespace yuan::net::http
 
         ContentParser *get_pre_content_parser() const
         {
-            return yuan::base::owner_ptr(pre_content_parser_);
+            return (pre_content_parser_).get();
         }
 
     public: // task
@@ -235,7 +234,7 @@ namespace yuan::net::http
 
         HttpTask *get_task() const
         {
-            return yuan::base::owner_ptr(task_);
+            return (task_).get();
         }
 
     public: // original file name

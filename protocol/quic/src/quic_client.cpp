@@ -237,8 +237,7 @@ namespace yuan::net::quic
             any_received = true;
             last_peer = peer;
             if (conn_) {
-                auto remote = peer.is_ipv6() ?
-                    QuicUtils::make_ipv4_addr(peer.get_ip(), static_cast<uint16_t>(peer.get_port())) : peer.to_ipv4_address();
+                auto remote = QuicUtils::make_sockaddr(peer);
                 ngtcp2_path path = QuicUtils::make_path(local_addr_, remote, this);
                 ngtcp2_pkt_info pi{};
                 const int read_rv = measure<TimingStage::read_packet>([&] {
@@ -293,8 +292,7 @@ namespace yuan::net::quic
             }
         }
         if (conn_) {
-            auto remote = any_received ? (last_peer.is_ipv6() ?
-                QuicUtils::make_ipv4_addr(last_peer.get_ip(), static_cast<uint16_t>(last_peer.get_port())) : last_peer.to_ipv4_address()) : remote_addr_;
+            auto remote = any_received ? QuicUtils::make_sockaddr(last_peer) : remote_addr_;
             ngtcp2_path path = any_received ? QuicUtils::make_path(local_addr_, remote, this) : path_;
             const auto &target = any_received ? last_peer : remote_address_;
             return QuicUtils::flush_poll_response(conn_, &path, *socket_, target, outbox_, &packet,
@@ -326,8 +324,7 @@ namespace yuan::net::quic
     {
 #if YUAN_QUIC_BACKEND_READY
         if (conn_) {
-            auto remote = peer.is_ipv6() ?
-                QuicUtils::make_ipv4_addr(peer.get_ip(), static_cast<uint16_t>(peer.get_port())) : peer.to_ipv4_address();
+            auto remote = QuicUtils::make_sockaddr(peer);
             ngtcp2_path path = QuicUtils::make_path(local_addr_, remote, this);
             ngtcp2_pkt_info pi{};
             const int read_rv = measure<TimingStage::read_packet>([&] {
@@ -625,13 +622,12 @@ namespace yuan::net::quic
         QuicUtils::rand_cb(dcid.data, dcid.datalen, nullptr);
         QuicUtils::rand_cb(scid.data, scid.datalen, nullptr);
 
-        local_addr_ = QuicUtils::make_ipv4_addr(socket_->local_address().get_ip(), local_port_);
+        local_addr_ = QuicUtils::make_sockaddr(socket_->local_address());
         const auto host = options_.remote_ipv4.empty()
             ? (options_.server_name == "localhost" ? "127.0.0.1" : options_.server_name) : options_.remote_ipv4;
-        remote_addr_ = QuicUtils::make_ipv4_addr(host, options_.port);
-        if (remote_addr_.sin_addr.s_addr == INADDR_ANY) {
+        if (!QuicUtils::make_sockaddr(host, options_.port, remote_addr_) || host == "0.0.0.0" || host == "::") {
             if (error)
-                *error = "QUIC requires a resolved IPv4 endpoint";
+                *error = "QUIC requires a resolved IPv4 or IPv6 endpoint";
             return false;
         }
         remote_address_ = InetAddress{host, options_.port};
@@ -774,7 +770,8 @@ namespace yuan::net::quic
             return false;
         }
         if (!options_.server_name.empty()) {
-            const bool is_ip = InetAddress::is_valid_ipv4(options_.server_name);
+            const bool is_ip = InetAddress::is_valid_ipv4(options_.server_name) ||
+                               InetAddress::is_valid_ipv6(options_.server_name);
             if (!is_ip && SSL_set_tlsext_host_name(ssl_, options_.server_name.c_str()) != 1) {
                 if (error)
                     *error = "QUIC TLS SNI setup failed";
@@ -806,7 +803,9 @@ namespace yuan::net::quic
     bool ClientTransport::open_socket(std::string *error)
     {
         if (!socket_) {
-            owned_socket_ = std::make_unique<UdpSocket>(InetAddress{"0.0.0.0", options_.local_port});
+            const auto &target = options_.remote_ipv4.empty() ? options_.server_name : options_.remote_ipv4;
+            const char *bind_host = InetAddress::is_valid_ipv6(target) ? "::" : "0.0.0.0";
+            owned_socket_ = std::make_unique<UdpSocket>(InetAddress{bind_host, options_.local_port});
             socket_ = owned_socket_.get();
         }
         if ((owned_socket_ && !socket_->bind()) || !socket_->set_nonblocking(true)) {

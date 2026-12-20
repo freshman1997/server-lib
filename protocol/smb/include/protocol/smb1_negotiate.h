@@ -6,7 +6,7 @@
 #include <optional>
 #include <string>
 #include <vector>
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 namespace yuan::net::smb
 {

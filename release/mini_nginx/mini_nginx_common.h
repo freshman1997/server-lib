@@ -1,9 +1,9 @@
 #pragma once
 
-#include "application.h"
+#include "app/application.h"
 #include "authorization.h"
-#include "base/utils/base64.h"
-#include "bootstrap.h"
+#include "base/encoding/base64.h"
+#include "app/bootstrap.h"
 #include "context.h"
 #include "header_key.h"
 #include "http/http_service.h"

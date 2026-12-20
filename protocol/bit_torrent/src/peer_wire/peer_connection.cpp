@@ -1,5 +1,5 @@
 #include "peer_wire/peer_connection.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "net/connector/tcp_connector.h"
 #include "net/socket/inet_address.h"
 #include "net/connection/connection.h"
@@ -34,7 +34,7 @@ namespace yuan::net::bit_torrent
             const auto &conn = result.connection;
             parent_->set_connection(conn);
             if (conn) {
-                conn->set_connection_handler(make_non_owning_handler(parent_));
+                conn->set_connection_handler(std::shared_ptr<net::ConnectionHandler>(parent_, [](net::ConnectionHandler *) {}));
             }
 
             parent_->state_ = PeerConnection::State::handshaking;
@@ -93,7 +93,7 @@ namespace yuan::net::bit_torrent
         pending_connector_ = std::make_unique<net::TcpConnector>();
         connector_handler_ = std::make_shared<PeerConnectorHandler>(this);
 
-        runtime->register_connector(pending_connector_, connector_handler_);
+        runtime->register_connector(*pending_connector_, connector_handler_);
         pending_connector_->connect(*pending_addr_);
         connect_timeout_timer_ = runtime->schedule(15000, [this]() { fail_connect_timeout(); });
     }
@@ -108,7 +108,7 @@ namespace yuan::net::bit_torrent
                                         net::NetworkRuntime * runtime)
     {
         set_connection(conn);
-        conn->set_connection_handler(make_non_owning_handler(this));
+        conn->set_connection_handler(std::shared_ptr<net::ConnectionHandler>(this, [](net::ConnectionHandler *) {}));
 
         remote_peer_id_ = remote_peer_id;
         info_hash_ = info_hash;
@@ -143,7 +143,7 @@ namespace yuan::net::bit_torrent
     {
         set_connection(conn);
         if (conn) {
-            conn->set_connection_handler(make_non_owning_handler(this));
+            conn->set_connection_handler(std::shared_ptr<net::ConnectionHandler>(this, [](net::ConnectionHandler *) {}));
         }
 
         remote_peer_id_ = remote_peer_id;

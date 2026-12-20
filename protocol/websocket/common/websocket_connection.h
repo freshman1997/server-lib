@@ -1,6 +1,6 @@
 #ifndef __NET_WEBSOCKET_COMMON_WEB_SOCKET_CONNECTION_H__
 #define __NET_WEBSOCKET_COMMON_WEB_SOCKET_CONNECTION_H__
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "net/connection/connection.h"
 #include "net/runtime/network_runtime.h"
 #include "websocket_protocol.h"

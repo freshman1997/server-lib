@@ -3,7 +3,7 @@
 #include "socks5_config.h"
 #include "socks5_session.h"
 #include "socks5_server.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "net/socket/inet_address.h"
 
 

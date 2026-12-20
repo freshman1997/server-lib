@@ -2,8 +2,8 @@
 #define YUAN_BT_DOWNLOADER_DASHBOARD_H
 
 #include "http_server.h"
-#include "runtime_context.h"
-#include "eventbus/event_bus.h"
+#include "app/runtime_context.h"
+#include "base/eventbus/event_bus.h"
 #include "timer/timer_handle.h"
 
 #include <memory>
@@ -65,7 +65,7 @@ namespace yuan::server
 
         yuan::net::http::HttpServer *server_;
         yuan::app::RuntimeContext runtime_context_{};
-        yuan::net::NetworkRuntime *shared_runtime_ = nullptr;
+        yuan::NonOwningPtr<yuan::net::NetworkRuntime> shared_runtime_ = nullptr;
 
         mutable std::mutex dashboard_mutex_;
         DashboardSnapshot dashboard_snapshot_{};

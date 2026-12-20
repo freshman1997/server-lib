@@ -1,6 +1,6 @@
 #include "shadowsocks_packet_codec.h"
 
-#include "endian/endian.hpp"
+#include "base/endian.h"
 #include "shadowsocks_crypto.h"
 
 #ifdef _WIN32

@@ -1,6 +1,6 @@
-#include "application.h"
-#include "bootstrap.h"
-#include "buffer/byte_buffer.h"
+#include "app/application.h"
+#include "app/bootstrap.h"
+#include "base/buffer/byte_buffer.h"
 #include "websocket/websocket_service.h"
 #include "websocket.h"
 
@@ -59,7 +59,7 @@ int main()
 #endif
 
     app::RuntimeContext context;
-    context.app_name = "websocket-test-server";
+    context.config.app_name = "websocket-test-server";
 
     app::Application application(context);
     auto service = std::make_shared<server::WebSocketService>(12211);
@@ -67,11 +67,7 @@ int main()
     TestServer handler;
     service->set_data_handler(&handler);
 
-    if (!application.add_typed_service<server::WebSocketService>(
-            "websocket",
-            service,
-            "server.websocket",
-            1)) {
+    if (!application.add_service("websocket", service)) {
         std::cerr << "failed to register websocket service\n";
         return 1;
     }
@@ -86,15 +82,13 @@ int main()
     std::cout << "process role: " << yuan::app::to_string(bootstrap.process_role())
               << ", supervisor_state=" << yuan::app::to_string(snapshot.state)
               << ", supervisor_reason=" << yuan::app::to_string(snapshot.reason)
-              << ", worker_index=" << application.context().worker_index
-              << ", is_worker_process=" << (application.context().is_worker_process ? "true" : "false")
-              << ", owns_runtime=" << bootstrap.owns_runtime()
+               << ", worker_index=" << application.context().worker.worker_index
+               << ", is_worker_process=" << (application.context().worker.is_worker_process ? "true" : "false")
               << ", running_workers=" << snapshot.running_workers
               << ", recovering_workers=" << snapshot.recovering_workers
               << ", suppressed_workers=" << snapshot.suppressed_workers
               << ", failed_workers=" << snapshot.failed_workers
               << ", total_restarts=" << snapshot.total_restarts
-              << ", shutdown_started=" << (snapshot.shutdown_started ? "true" : "false")
               << '\n';
 
     while (g_running.load()) {

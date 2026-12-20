@@ -202,7 +202,7 @@ namespace yuan::net::http
     std::string HttpRequest::get_last_uri()
     {
         if (url_.empty()) {
-            return "tmp." + std::to_string(yuan::base::time::now());
+            return "tmp." + std::to_string(yuan::base::time::steady_now_ms());
         }
         auto pos = url_.find_last_of('/');
         return (pos != std::string::npos) ? url_.substr(pos + 1) : url_;

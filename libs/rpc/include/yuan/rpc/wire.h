@@ -2,7 +2,7 @@
 #define YUAN_RPC_WIRE_H
 
 #include "types.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 
 #include <optional>
 #include <functional>

@@ -1,13 +1,11 @@
 #include "socks5.h"
-#include "base/utils/base64.h"
+#include "base/encoding/base64.h"
 #include "logger.h"
-#include "net/channel/channel.h"
-#include "net/poller/poll_scheduler.h"
 #include "net/poller/poller.h"
 #include "net/runtime/network_runtime.h"
 #include "net/socket/socket.h"
 #include "net/socket/socket_ops.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 
 #include <atomic>
 #include <cctype>
@@ -189,13 +187,11 @@ namespace
         if (!poller || !poller->init()) {
             return false;
         }
-        yuan::net::Channel channel(static_cast<int>(sock));
-        channel.enable_write();
-        poller->update_channel(&channel);
+        poller->update(static_cast<int>(sock), yuan::net::IoEvent::write, 1);
         std::vector<yuan::net::PollEvent> events;
         const uint32_t wait_ms = timeout_ms > 0 ? static_cast<uint32_t>(timeout_ms) : 0U;
         poller->poll(wait_ms, events);
-        poller->remove_channel(&channel);
+        poller->remove(static_cast<int>(sock));
         if (events.empty()) {
             return false;
         }
@@ -209,18 +205,18 @@ namespace
         if (!sock->valid()) {
             return nullptr;
         }
-        if (!yuan::net::socket::set_none_block(sock->get_fd(), true) || !sock->connect()) {
+        if (!yuan::net::socket::set_non_blocking(sock->fd(), true) || !sock->connect()) {
             return nullptr;
         }
-        if (!wait_for_connect_ready(static_cast<socket_t>(sock->get_fd()), connect_timeout_ms)) {
+        if (!wait_for_connect_ready(static_cast<socket_t>(sock->fd()), connect_timeout_ms)) {
             return nullptr;
         }
-        if (!yuan::net::socket::set_none_block(sock->get_fd(), false)) {
+        if (!yuan::net::socket::set_non_blocking(sock->fd(), false)) {
             return nullptr;
         }
         sock->set_keep_alive(true);
         sock->set_no_delay(true);
-        configure_connected_stream_socket(static_cast<socket_t>(sock->get_fd()), idle_timeout_ms);
+        configure_connected_stream_socket(static_cast<socket_t>(sock->fd()), idle_timeout_ms);
         return sock;
     }
 
@@ -232,7 +228,7 @@ namespace
         }
 
         (void)sock->set_reuse(true);
-        if (!yuan::net::socket::set_none_block(sock->get_fd(), non_blocking) ||
+        if (!yuan::net::socket::set_non_blocking(sock->fd(), non_blocking) ||
             !sock->bind() || !sock->listen()) {
             return nullptr;
         }
@@ -487,23 +483,15 @@ namespace
 
         const int left_fd = static_cast<int>(left);
         const int right_fd = static_cast<int>(right);
-        yuan::net::Channel left_ch(left_fd);
-        yuan::net::Channel right_ch(right_fd);
-        left_ch.enable_read();
-        right_ch.enable_read();
-        poller->update_channel(&left_ch);
-        poller->update_channel(&right_ch);
-
-        yuan::net::PollSchedulerOptions sched_opts;
-        sched_opts.max_idle_timeout_ms = 200;
-        yuan::net::PollScheduler scheduler(sched_opts);
+        poller->update(left_fd, yuan::net::IoEvent::read, 1);
+        poller->update(right_fd, yuan::net::IoEvent::read, 2);
         auto last_active = std::chrono::steady_clock::now();
         const auto idle_limit = std::chrono::milliseconds(idle_timeout_ms > 0 ? idle_timeout_ms : 300000);
 
         std::vector<yuan::net::PollEvent> events;
         while (!g_stop.load(std::memory_order_relaxed)) {
             events.clear();
-            scheduler.poll(*poller, events);
+            poller->poll(200, events);
             if (events.empty()) {
                 if (std::chrono::steady_clock::now() - last_active >= idle_limit) {
                     LOG_WARN("[http-proxy] {} idle timeout reached", tag);
@@ -538,8 +526,8 @@ namespace
             }
         }
 
-        poller->remove_channel(&left_ch);
-        poller->remove_channel(&right_ch);
+        poller->remove(left_fd);
+        poller->remove(right_fd);
         shutdown_socket(left);
         shutdown_socket(right);
         LOG_INFO("[http-proxy] {} tunnel shutdown, left->right={} bytes, right->left={} bytes",
@@ -644,7 +632,7 @@ namespace
         }
 
         if (!leftover.empty() &&
-            !write_all(static_cast<socket_t>(upstream->get_fd()),
+            !write_all(static_cast<socket_t>(upstream->fd()),
                        reinterpret_cast<const uint8_t *>(leftover.data()), leftover.size())) {
             LOG_ERROR("[http-proxy] {} failed to forward CONNECT leftover bytes", peer_text);
             close_socket(client);
@@ -653,7 +641,7 @@ namespace
 
         LOG_INFO("[http-proxy] {} tunnel established {}:{}", peer_text, connect_target.host, connect_target.port);
 
-        (void)relay_bidirectional(client, static_cast<socket_t>(upstream->get_fd()),
+        (void)relay_bidirectional(client, static_cast<socket_t>(upstream->fd()),
                                   peer_text + " -> " + connect_target.host + ':' + std::to_string(connect_target.port),
                                   settings.idle_timeout_ms);
 
@@ -693,7 +681,7 @@ namespace
 
         std::promise<void> stop_requested;
         auto stop = stop_requested.get_future();
-        const auto shutdown_check = server.runtime()->schedule_periodic_forever(50, 50, [&stop_requested, notified = false]() mutable {
+        const auto shutdown_check = server.runtime()->schedule_periodic(50, 50, [&stop_requested, notified = false]() mutable {
             if (!notified && g_stop.load(std::memory_order_relaxed)) {
                 notified = true;
                 stop_requested.set_value();
@@ -739,18 +727,12 @@ namespace
             LOG_ERROR("failed to init poller for http proxy");
             return false;
         }
-        yuan::net::Channel listen_ch(listen_socket->get_fd());
-        listen_ch.enable_read();
-        poller->update_channel(&listen_ch);
-
-        yuan::net::PollSchedulerOptions sched_opts;
-        sched_opts.max_idle_timeout_ms = 200;
-        yuan::net::PollScheduler scheduler(sched_opts);
+        poller->update(listen_socket->fd(), yuan::net::IoEvent::read, 1);
         std::vector<yuan::net::PollEvent> events;
 
         while (!g_stop.load(std::memory_order_relaxed)) {
             events.clear();
-            scheduler.poll(*poller, events);
+            poller->poll(200, events);
             if (events.empty()) {
                 continue;
             }
@@ -770,7 +752,7 @@ namespace
                     break;
                 }
 
-                if (!yuan::net::socket::set_none_block(static_cast<int>(client), false)) {
+                if (!yuan::net::socket::set_non_blocking(static_cast<int>(client), false)) {
                     close_socket(client);
                     continue;
                 }
@@ -789,7 +771,7 @@ namespace
             }
         }
 
-        poller->remove_channel(&listen_ch);
+        poller->remove(listen_socket->fd());
         LOG_INFO("[http-proxy] listener stopped");
         return true;
     }
@@ -802,16 +784,13 @@ namespace
             return false;
         }
 
-        const int fd = socket->get_fd();
+        const int fd = socket->fd();
         auto poller = yuan::net::Poller::create_default();
-        if (!poller || !poller->init() || !yuan::net::socket::set_none_block(fd, true)) {
+        if (!poller || !poller->init() || !yuan::net::socket::set_non_blocking(fd, true)) {
             LOG_ERROR("failed to initialize UDP echo polling");
             return false;
         }
-        yuan::net::Channel channel(fd);
-        channel.enable_read();
-        poller->update_channel(&channel);
-        yuan::net::PollScheduler scheduler;
+        poller->update(fd, yuan::net::IoEvent::read, 1);
         std::vector<yuan::net::PollEvent> events;
         std::signal(SIGINT, on_signal);
         std::signal(SIGTERM, on_signal);
@@ -820,7 +799,7 @@ namespace
         std::vector<uint8_t> buffer(4096);
         while (!g_stop.load(std::memory_order_relaxed)) {
             events.clear();
-            scheduler.poll(*poller, events);
+            poller->poll(200, events);
             if (events.empty()) {
                 continue;
             }
@@ -831,7 +810,7 @@ namespace
             }
         }
 
-        poller->remove_channel(&channel);
+        poller->remove(fd);
         return true;
     }
 
@@ -844,7 +823,7 @@ namespace
             LOG_ERROR("failed to connect to proxy {}:{}", proxy_host, proxy_port);
             return 1;
         }
-        const socket_t tcp = static_cast<socket_t>(tcp_socket->get_fd());
+        const socket_t tcp = static_cast<socket_t>(tcp_socket->fd());
 
         uint8_t greeting[] = { 0x05, 0x01, 0x00 };
         if (!write_all(tcp, greeting, sizeof(greeting))) {
@@ -893,7 +872,7 @@ namespace
             LOG_ERROR("failed to create udp socket");
             return 1;
         }
-        const socket_t udp = static_cast<socket_t>(udp_socket->get_fd());
+        const socket_t udp = static_cast<socket_t>(udp_socket->fd());
         set_recv_timeout(udp, 4000);
 
         sockaddr_in relay{};

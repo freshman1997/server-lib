@@ -1,14 +1,14 @@
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "coroutine/io_result.h"
-#include "coroutine/runtime.h"
-#include "coroutine/sync_wait.h"
+#include "coroutine/runtime_view.h"
+#include "coroutine/io_awaitable.h"
+#include "coroutine_test_helper.h"
 #include "coroutine/task.h"
 #include "net/async/async_client_session.h"
 #include "net/async/async_connection_context.h"
 #include "net/async/async_datagram_client.h"
 #include "net/async/async_listener_host.h"
 #include "net/async/async_request_client.h"
-#include "net/connection/connection_handle.h"
 #include "net/handler/connection_handler.h"
 #include "net/runtime/network_runtime.h"
 #include "net/socket/inet_address.h"
@@ -111,15 +111,9 @@ namespace
         void set_connection_handler(std::shared_ptr<yuan::net::ConnectionHandler> handler) override
         {
             handler_owner_ = std::move(handler);
-            handler_ = handler_owner_.get();
         }
 
-        yuan::net::ConnectionHandler *get_connection_handler() const override
-        {
-            return handler_;
-        }
-
-        std::shared_ptr<yuan::net::ConnectionHandler> get_connection_handler_owner() const override
+        std::shared_ptr<yuan::net::ConnectionHandler> connection_handler() const override
         {
             return handler_owner_;
         }
@@ -129,32 +123,17 @@ namespace
             ssl_handler_ = std::move(sslHandler);
         }
 
-        void on_read_event() override
-        {
-        }
-
-        void on_write_event() override
-        {
-        }
-
-        void set_event_handler(yuan::net::EventHandler *eventHandler) override
-        {
-            event_handler_ = eventHandler;
-        }
-
         void inject_input(std::string_view text)
         {
             input_buffer_.append(text);
-            notify_event_waiters(yuan::net::ConnectionEvent::readable);
+            notify_readable_event();
         }
 
     private:
         yuan::net::ConnectionState state_ = yuan::net::ConnectionState::connected;
         yuan::net::InetAddress remote_addr_;
         yuan::net::InetAddress local_addr_;
-        yuan::net::ConnectionHandler *handler_ = nullptr;
         std::shared_ptr<yuan::net::ConnectionHandler> handler_owner_;
-        yuan::net::EventHandler *event_handler_ = nullptr;
         std::shared_ptr<yuan::net::SSLHandler> ssl_handler_;
     };
 
@@ -224,21 +203,15 @@ namespace
                 return;
             }
             state_ = yuan::net::ConnectionState::closed;
-            notify_event_waiters(yuan::net::ConnectionEvent::closed);
+            notify_closed_event();
         }
 
         void set_connection_handler(std::shared_ptr<yuan::net::ConnectionHandler> handler) override
         {
             handler_owner_ = std::move(handler);
-            handler_ = handler_owner_.get();
         }
 
-        yuan::net::ConnectionHandler *get_connection_handler() const override
-        {
-            return handler_;
-        }
-
-        std::shared_ptr<yuan::net::ConnectionHandler> get_connection_handler_owner() const override
+        std::shared_ptr<yuan::net::ConnectionHandler> connection_handler() const override
         {
             return handler_owner_;
         }
@@ -248,26 +221,11 @@ namespace
             ssl_handler_ = std::move(sslHandler);
         }
 
-        void on_read_event() override
-        {
-        }
-
-        void on_write_event() override
-        {
-        }
-
-        void set_event_handler(yuan::net::EventHandler *eventHandler) override
-        {
-            event_handler_ = eventHandler;
-        }
-
     private:
         yuan::net::ConnectionState state_ = yuan::net::ConnectionState::connected;
         yuan::net::InetAddress remote_addr_;
         yuan::net::InetAddress local_addr_;
-        yuan::net::ConnectionHandler *handler_ = nullptr;
         std::shared_ptr<yuan::net::ConnectionHandler> handler_owner_;
-        yuan::net::EventHandler *event_handler_ = nullptr;
         std::shared_ptr<yuan::net::SSLHandler> ssl_handler_;
     };
 
@@ -423,8 +381,7 @@ namespace
         auto accept_task = host.run_async();
         accept_task.resume();
 
-        while (runtime.run() != yuan::net::EventLoopExitReason::quit_requested) {
-        }
+        runtime.run();
         host.close();
     }
 
@@ -494,17 +451,13 @@ namespace
         std::cout << "  [NetworkRuntime] lifecycle + schedule\n";
 
         yuan::net::NetworkRuntime runtime;
-        check(runtime.event_loop() != nullptr, "should have event loop");
-        check(runtime.timer_manager() != nullptr, "should have timer manager");
-        check(runtime.poller() != nullptr, "should have poller");
-        check(runtime.owns_loop(), "should own its loop");
-
         auto rv = runtime.runtime_view();
-        check(rv.event_loop() != nullptr, "runtime_view should have event loop");
-        check(rv.timer_manager() != nullptr, "runtime_view should have timer manager");
+        check(static_cast<bool>(rv), "runtime_view should be valid");
+        check(static_cast<bool>(rv.event_loop()), "runtime_view should have event loop");
+        check(static_cast<bool>(rv.timer_manager()), "runtime_view should have timer manager");
 
         bool timer_fired = false;
-        auto timer = runtime.schedule_handle(10, [&timer_fired]() {
+        auto timer = runtime.schedule(10, [&timer_fired]() {
         timer_fired = true;
         });
         check(static_cast<bool>(timer), "schedule_handle should return a timer handle");
@@ -517,7 +470,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "runtime lifecycle test should return 0");
 
@@ -557,7 +510,7 @@ namespace
 
         auto handler = std::make_shared<TrackingHandler>();
         host.acceptor()->set_connection_handler(handler);
-        check(host.acceptor()->connection_handler() == handler.get(),
+        check(host.acceptor()->connection_handler() == handler,
               "acceptor handler should be installed before async_accept");
 
         std::thread client_thread([port]() {
@@ -583,7 +536,7 @@ namespace
             co_await view.schedule();
             auto conn = co_await yuan::coroutine::async_accept(view, host.acceptor().get());
             check(conn != nullptr, "async_accept should return accepted connection");
-            check(host.acceptor()->connection_handler() == handler.get(),
+            check(host.acceptor()->connection_handler() == handler,
                   "async_accept should not replace acceptor handler");
             check(handler->connected_count == 1,
                   "original acceptor handler should still observe accepted connection");
@@ -594,7 +547,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(runtime.runtime_view(), test_fn(runtime.runtime_view()));
+        const auto result_value = yuan::test::run_task(runtime.runtime_view(), test_fn(runtime.runtime_view()));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "accept waiter preservation test should return 0");
         if (client_thread.joinable()) {
@@ -659,14 +612,14 @@ namespace
                   "async_connect should complete via connection event waiter");
             check(result.connection != nullptr, "async_connect should return connection");
             if (result.connection) {
-                check(result.connection->get_connection_handler() == nullptr,
+                check(result.connection->connection_handler() == nullptr,
                       "async_connect should not install proxy connection handler");
                 result.connection->close();
             }
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(runtime.runtime_view(), test_fn(runtime.runtime_view()));
+        const auto result_value = yuan::test::run_task(runtime.runtime_view(), test_fn(runtime.runtime_view()));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "connect waiter preservation test should return 0");
         if (server_thread.joinable()) {
@@ -705,7 +658,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_default_ctx(rv));
+        const auto result_value = yuan::test::run_task(rv, test_default_ctx(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "connection context lifecycle test should return 0");
 
@@ -714,11 +667,11 @@ namespace
         conn->set_connection_handler(existing_handler);
 
         yuan::net::AsyncConnectionContext ctx(conn, rv);
-        check(conn->get_connection_handler() == existing_handler.get(),
+        check(conn->connection_handler() == existing_handler,
               "context construction should not replace existing connection handler");
 
         ctx.install_default_handler();
-        check(conn->get_connection_handler() != existing_handler.get(),
+        check(conn->connection_handler() != existing_handler,
               "install_default_handler should explicitly replace the handler");
 
         auto limited_conn = std::make_shared<ImmediateFlushConnection>();
@@ -735,23 +688,22 @@ namespace
             auto read_conn = std::make_shared<ImmediateFlushConnection>();
             auto handler = std::make_shared<TrackingHandler>();
             read_conn->set_connection_handler(handler);
-            yuan::net::ConnectionHandle handle(read_conn);
 
             view.schedule(10, [read_conn]() {
                 read_conn->inject_input("ready");
             });
 
-            auto result = co_await view.read(handle, 100);
+            auto result = co_await yuan::coroutine::async_read(view, read_conn, 100);
             check(result.status == yuan::coroutine::IoStatus::success,
                   "async read via waiter should succeed");
             check(buffer_to_string(result.data) == "ready",
                   "async read via waiter should return injected input");
-            check(read_conn->get_connection_handler() == handler.get(),
+            check(read_conn->connection_handler() == handler,
                   "async read should not replace existing connection handler");
             co_return 0;
         };
 
-        const auto read_result_value = yuan::coroutine::sync_wait(rv, test_async_read_keeps_handler(rv));
+        const auto read_result_value = yuan::test::run_task(rv, test_async_read_keeps_handler(rv));
         const int read_result = read_result_value && read_result_value.value ? *read_result_value.value : -1;
         check(read_result == 0, "async read handler preservation test should return 0");
     }
@@ -812,7 +764,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(client_rv, client_test(client_rv));
+        const auto result_value = yuan::test::run_task(client_rv, client_test(client_rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "client session test should return 0");
         server_runtime.stop();
@@ -858,7 +810,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(client_rv, client_test(client_rv));
+        const auto result_value = yuan::test::run_task(client_rv, client_test(client_rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "request client test should return 0");
         server_runtime.stop();
@@ -916,7 +868,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(client_rv, client_test(client_rv));
+        const auto result_value = yuan::test::run_task(client_rv, client_test(client_rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "datagram client test should return 0");
 
@@ -971,7 +923,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(client_rv, client_test(client_rv));
+        const auto result_value = yuan::test::run_task(client_rv, client_test(client_rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "send_and_receive_async test should return 0");
 
@@ -1046,7 +998,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(client_rv, client_test(client_rv));
+        const auto result_value = yuan::test::run_task(client_rv, client_test(client_rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "IO awaitables test should return 0");
         server_runtime.stop();
@@ -1064,19 +1016,17 @@ namespace
         auto test_fn = [&](yuan::coroutine::RuntimeView view)->yuan::coroutine::Task<int>
         {
             co_await view.schedule();
-            yuan::net::ConnectionHandle conn_handle(conn);
-
             yuan::buffer::ByteBuffer write_buf;
             write_buf.append("ping", 4);
 
-            auto write_result = co_await view.write(conn_handle, write_buf, 100);
+            auto write_result = co_await yuan::coroutine::async_write(view, conn, write_buf, 100);
             check(write_result.status == yuan::coroutine::IoStatus::success,
                   "async_write should complete even if flush finishes synchronously");
             check(conn->output_readable_bytes() == 0,
                   "synchronous flush should drain output buffer");
 
             conn->append_output("pong", 4);
-            auto flush_result = co_await view.flush(conn_handle, 100);
+            auto flush_result = co_await yuan::coroutine::async_flush(view, conn, 100);
             check(flush_result.status == yuan::coroutine::IoStatus::success,
                   "async_flush should complete even if no on_write callback fires");
             check(conn->output_readable_bytes() == 0,
@@ -1085,7 +1035,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "immediate completion regression test should return 0");
     }
@@ -1096,9 +1046,9 @@ namespace
         auto view = static_cast<yuan::coroutine::RuntimeView>(runtime.runtime_view());
         auto connection = std::make_shared<ImmediateCloseConnection>();
         auto task_fn = [&]() -> yuan::coroutine::Task<yuan::coroutine::IoStatus> {
-            co_return co_await view.close(connection);
+            co_return co_await yuan::coroutine::async_close(view, connection);
         };
-        auto result = yuan::coroutine::sync_wait(view, task_fn());
+        auto result = yuan::test::run_task(view, task_fn());
         check(result && result.value && *result.value == yuan::coroutine::IoStatus::success,
               "synchronous close notification should resume exactly once");
     }
@@ -1116,24 +1066,24 @@ namespace
             co_await view.schedule();
             auto conn = std::make_shared<ClosingConnection>();
             weak_conn = conn;
-            yuan::net::ConnectionHandle handle(conn);
+            yuan::net::ConnectionPtr handle = conn;
 
             view.schedule(10, [conn]() {
                 conn->close();
             });
             conn.reset();
 
-            auto result = co_await view.read(handle, 100);
+            auto result = co_await yuan::coroutine::async_read(view, handle, 100);
             check(result.status == yuan::coroutine::IoStatus::connection_closed,
                   "async read should resume with connection_closed after delayed close");
             check(!weak_conn.expired(),
-                  "ConnectionHandle should keep connection alive across suspended read");
-            handle = yuan::net::ConnectionHandle();
+                  "ConnectionPtr should keep connection alive across suspended read");
+            handle.reset();
             co_await view.schedule();
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "read handle ownership regression test should return 0");
         check(weak_conn.expired(), "completed timer callbacks should release captured connection ownership");
@@ -1150,9 +1100,7 @@ namespace
         auto test_fn = [&](yuan::coroutine::RuntimeView view)->yuan::coroutine::Task<int>
         {
             co_await view.schedule();
-            yuan::net::ConnectionHandle handle(conn);
-
-            auto result = co_await view.read(handle, 10);
+            auto result = co_await yuan::coroutine::async_read(view, conn, 10);
             check(result.status == yuan::coroutine::IoStatus::timed_out,
                   "async read should return timed_out before data arrives");
 
@@ -1163,7 +1111,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "read timeout late event regression should return 0");
     }
@@ -1177,18 +1125,18 @@ namespace
         auto conn = std::make_shared<ImmediateFlushConnection>();
 
         auto pending_read = [&](yuan::coroutine::RuntimeView view,
-                                yuan::net::ConnectionHandle handle,
+                                yuan::net::ConnectionPtr handle,
                                 bool &started)->yuan::coroutine::Task<yuan::coroutine::ReadResult>
         {
             started = true;
-            auto result = co_await view.read(handle, 100);
+            auto result = co_await yuan::coroutine::async_read(view, handle, 100);
             co_return result;
         };
 
         auto test_fn = [&](yuan::coroutine::RuntimeView view)->yuan::coroutine::Task<int>
         {
             co_await view.schedule();
-            yuan::net::ConnectionHandle handle(conn);
+            yuan::net::ConnectionPtr handle = conn;
             bool first_started = false;
             auto first = pending_read(view, handle, first_started);
             first.resume();
@@ -1196,7 +1144,7 @@ namespace
             check(conn->has_event_waiter(yuan::net::ConnectionEvent::readable),
                   "first read should register readable waiter");
 
-            auto second = co_await view.read(handle, 100);
+            auto second = co_await yuan::coroutine::async_read(view, handle, 100);
             check(second.status == yuan::coroutine::IoStatus::invalid_state,
                   "second concurrent read waiter should be rejected");
 
@@ -1212,7 +1160,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "multiple read waiter policy test should return 0");
     }
@@ -1230,30 +1178,29 @@ namespace
         auto test_fn = [&](yuan::coroutine::RuntimeView view)->yuan::coroutine::Task<int>
         {
             co_await view.schedule();
-            yuan::net::ConnectionHandle handle(conn);
-            check(conn->get_connection_handler() == handler.get(),
+            check(conn->connection_handler() == handler,
                   "handler should be installed before awaiters");
 
             conn->append_output("flush", 5);
-            auto flush_result = co_await view.flush(handle, 100);
+            auto flush_result = co_await yuan::coroutine::async_flush(view, conn, 100);
             check(flush_result.status == yuan::coroutine::IoStatus::success,
                   "flush waiter should complete");
-            check(conn->get_connection_handler() == handler.get(),
+            check(conn->connection_handler() == handler,
                   "flush waiter should not replace handler");
 
             view.schedule(10, [conn]() {
                 conn->inject_input("read");
             });
-            auto read_result = co_await view.read(handle, 100);
+            auto read_result = co_await yuan::coroutine::async_read(view, conn, 100);
             check(read_result.status == yuan::coroutine::IoStatus::success,
                   "read waiter should complete");
-            check(conn->get_connection_handler() == handler.get(),
+            check(conn->connection_handler() == handler,
                   "read waiter should not replace handler");
 
-            auto close_result = co_await view.close(handle);
+            auto close_result = co_await yuan::coroutine::async_close(view, conn);
             check(close_result == yuan::coroutine::IoStatus::success,
                   "close waiter should complete");
-            check(conn->get_connection_handler() == handler.get(),
+            check(conn->connection_handler() == handler,
                   "close waiter should not replace handler");
 
             auto local_addr = conn->get_local_address();
@@ -1262,7 +1209,7 @@ namespace
             co_return 0;
         };
 
-        const auto result_value = yuan::coroutine::sync_wait(rv, test_fn(rv));
+        const auto result_value = yuan::test::run_task(rv, test_fn(rv));
         const int result = result_value && result_value.value ? *result_value.value : -1;
         check(result == 0, "handler preservation regression should return 0");
     }

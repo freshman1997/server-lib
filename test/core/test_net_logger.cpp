@@ -1,5 +1,5 @@
 #include "net_logger.h"
-#include "platform/native_platform.h"
+#include "base/platform.h"
 #include <atomic>
 #include <chrono>
 #include <functional>

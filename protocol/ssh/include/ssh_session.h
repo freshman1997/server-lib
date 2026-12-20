@@ -8,7 +8,7 @@
 #include "protocol/ssh_constants.h"
 #include "protocol/ssh_structures.h"
 #include "transport/ssh_transport.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include "coroutine/runtime_view.h"
 #include "net/connection/connection.h"
 #include <atomic>
@@ -107,12 +107,12 @@ namespace yuan::net::ssh
             return conn_mgr_;
         }
 
-        SshServer *server()
+        NonOwningPtr<SshServer> server()
         {
             return server_;
         }
 
-        const SshServer *server() const
+        NonOwningPtr<const SshServer> server() const
         {
             return server_;
         }

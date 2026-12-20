@@ -3,7 +3,7 @@
 
 #include "protocol/smb2_constants.h"
 #include "protocol/smb2_structures.h"
-#include "buffer/byte_buffer.h"
+#include "base/buffer/byte_buffer.h"
 #include <cstdint>
 #include <ctime>
 #include <optional>

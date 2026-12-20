@@ -1,6 +1,6 @@
 #include "nas/nas_service.h"
 
-#include "base/utils/base64.h"
+#include "base/encoding/base64.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
