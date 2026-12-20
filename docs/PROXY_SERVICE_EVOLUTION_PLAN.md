@@ -1,14 +1,11 @@
 # Proxy Service Evolution Plan
 
-## Background
+## Current status
 
-Current [test/proxy/proxy_tool.cpp](/home/yuan/codes/test/webserver/test/proxy/proxy_tool.cpp) is a test-oriented utility:
-
-- It mixes multiple roles: SOCKS5 server launcher, HTTP CONNECT proxy, UDP echo, UDP probe.
-- It uses native blocking socket I/O and per-connection threads for the HTTP CONNECT path.
-- It is good for quick protocol verification, but it is not shaped like a long-running production service.
-
-The goal of this document is to describe how to evolve it into a formal long-running proxy service built on top of the existing project runtime, network abstractions, and service hosting model.
+The former proxy helper was test-oriented. The maintained proxy service is under
+`server/services` and the integration coverage is under `test/proxy`. The service
+uses the project runtime, bounded session state, timeout sweeps, custom events,
+and graceful drain.
 
 ## Goals
 
@@ -36,7 +33,7 @@ The goal of this document is to describe how to evolve it into a formal long-run
 - Do not implement full forward HTTP proxying for plain HTTP methods in phase 1 unless explicitly needed.
 - Do not start with connection pooling for CONNECT tunnels; correctness and lifecycle management come first.
 
-## Current Constraints
+## Historical constraints
 
 ### Why `proxy_tool` exists in its current form
 
@@ -64,14 +61,14 @@ For long-running service mode, the current model creates problems:
 
 The repo already has useful foundations:
 
-- [server/services/src/http_service.cpp](/home/yuan/codes/test/webserver/server/services/src/http_service.cpp)
+- [`server/services/src/http/http_service.cpp`](../server/services/src/http/http_service.cpp)
   - shows the formal service hosting pattern
-- [protocol/http/src/proxy.cpp](/home/yuan/codes/test/webserver/protocol/http/src/proxy.cpp)
+- [`protocol/http/src/proxy.cpp`](../protocol/http/src/proxy.cpp)
   - contains existing proxy-related logic and upstream connection management ideas
-- [protocol/socks5/src/socks5_server.cpp](/home/yuan/codes/test/webserver/protocol/socks5/src/socks5_server.cpp)
-  - already uses runtime-oriented connection handling and includes UDP associate support
-- [docs/NETWORK_RUNTIME_REFACTOR_PLAN.md](/home/yuan/codes/test/webserver/docs/NETWORK_RUNTIME_REFACTOR_PLAN.md)
-  - good reference for aligning with runtime direction
+- [`protocol/socks5/src/socks5_server.cpp`](../protocol/socks5/src/socks5_server.cpp)
+   - already uses runtime-oriented connection handling and includes UDP associate support
+- [`docs/architecture/CORE_REFACTOR_DECISIONS.md`](architecture/CORE_REFACTOR_DECISIONS.md)
+   - good reference for aligning with runtime direction
 
 This means the recommended path is not “wrap `proxy_tool` harder”; it is “extract service-worthy behavior into formal protocol/service modules”.
 
@@ -187,11 +184,13 @@ The repo now has a service-oriented proxy baseline in place:
 - tracked worker sessions with graceful shutdown
 - configurable `drain_timeout_ms` to bound stop-time waiting
 
-This is still not the final runtime/session architecture described above, but it is already beyond the original test-tool shape and is suitable for continued hardening.
+The formal service uses the shared runtime when one is injected and retains an
+owned-runtime fallback for standalone launchers. Continued work is limited to
+feature hardening such as richer relay policy and broader protocol coverage.
 
-## Phase Plan
+## Hardening plan
 
-## Phase 1: Formalize HTTP CONNECT as a service
+### HTTP CONNECT service
 
 Scope:
 
@@ -216,7 +215,7 @@ Why first:
 - tunneling maps well to connection pair abstractions
 - it gives immediate operational value
 
-## Phase 2: Integrate SOCKS5 as formal hosted service
+### SOCKS5 hosted service
 
 Scope:
 
@@ -231,9 +230,9 @@ Deliverables:
 
 Recommended stance:
 
-- reuse [protocol/socks5/src/socks5_server.cpp](/home/yuan/codes/test/webserver/protocol/socks5/src/socks5_server.cpp) rather than reimplementing SOCKS5 logic
+- reuse [`protocol/socks5/src/socks5_server.cpp`](../protocol/socks5/src/socks5_server.cpp) rather than reimplementing SOCKS5 logic
 
-## Phase 3: UDP associate service hardening
+### UDP associate hardening
 
 Scope:
 
@@ -262,7 +261,7 @@ Follow the same hosting pattern used by formal services:
 - otherwise create isolated runtime
 - expose `init()`, `start()`, `stop()`
 
-This aligns with [server/services/src/http_service.cpp](/home/yuan/codes/test/webserver/server/services/src/http_service.cpp).
+This aligns with [`server/services/src/http/http_service.cpp`](../server/services/src/http/http_service.cpp).
 
 ### B. CONNECT request handling
 

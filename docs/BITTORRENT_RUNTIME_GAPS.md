@@ -21,7 +21,7 @@ But the full download/upload pipeline is still incomplete.
 
 Evidence:
 
-- [bit_torrent_client.cpp](/d:/code/src/vs/webserver/protocol/bit_torrent/src/bit_torrent_client.cpp) writes incoming piece data in `on_piece_data(...)`
+- [`protocol/bit_torrent/src/bit_torrent_client.cpp`](../protocol/bit_torrent/src/bit_torrent_client.cpp) writes incoming piece data in `on_piece_data(...)`
 - the runtime now has a minimal path that detects expected piece length, verifies the piece hash, marks the piece completed, updates stats, and broadcasts `have`
 - pending block requests from a lost peer can now be requeued back into `PieceDownloadState` instead of being silently dropped
 - local end-to-end download now verifies that a downloader can fetch a real file from a local seeder through a local tracker, commit it to disk, and finish cleanly
@@ -38,9 +38,9 @@ Impact:
 
 Evidence:
 
-- [peer_connection.cpp](/d:/code/src/vs/webserver/protocol/bit_torrent/src/peer_wire/peer_connection.cpp) now handles incoming `request` messages and can send `piece` responses through an injected piece-block provider
-- [PieceStorage](/d:/code/src/vs/webserver/protocol/bit_torrent/src/storage/piece_storage.cpp) can read committed file blocks for completed local pieces
-- upload byte accounting now flows back into [DownloadStatsTracker](/d:/code/src/vs/webserver/protocol/bit_torrent/src/stats/download_stats_tracker.cpp), so tracker announce context is no longer upload-blind
+- [`protocol/bit_torrent/src/peer_wire/peer_connection.cpp`](../protocol/bit_torrent/src/peer_wire/peer_connection.cpp) now handles incoming `request` messages and can send `piece` responses through an injected piece-block provider
+- [`PieceStorage`](../protocol/bit_torrent/src/storage/piece_storage.cpp) can read committed file blocks for completed local pieces
+- upload byte accounting now flows back into [`DownloadStatsTracker`](../protocol/bit_torrent/src/stats/download_stats_tracker.cpp), so tracker announce context is no longer upload-blind
 - tracker announce lifecycle is now less placeholder: started/completed/stopped semantics are available instead of every announce being treated as a started event
 - local seeding behavior is now covered by the downloader/seeder e2e path
 - however, upload policy is still minimal and does not yet implement fuller choke/unchoke policy, rate limiting, fairness, or broader long-running seeding validation
@@ -68,9 +68,9 @@ Impact:
 
 Evidence:
 
-- [nat_manager.cpp](/d:/code/src/vs/webserver/protocol/bit_torrent/src/nat/nat_manager.cpp) explicitly says uTP currently only completes the transport layer
+- [`protocol/bit_torrent/src/nat/nat_manager.cpp`](../protocol/bit_torrent/src/nat/nat_manager.cpp) explicitly says uTP currently only completes the transport layer
 - comments note full BT handshake/message processing over uTP is still placeholder
-- [DESIGN.md](/d:/code/src/vs/webserver/protocol/bit_torrent/DESIGN.md) lists `uTP + BT Protocol Integration` as unfinished
+- [`protocol/bit_torrent/DESIGN.md`](../protocol/bit_torrent/DESIGN.md) lists `uTP + BT Protocol Integration` as unfinished
 
 Impact:
 
@@ -80,7 +80,7 @@ Impact:
 
 Evidence:
 
-- [test_bit_torrent.cpp](/d:/code/src/vs/webserver/test/test_bit_torrent.cpp) is primarily unit/protocol/config coverage
+- [`test/protocol/bit_torrent/test_bit_torrent.cpp`](../test/protocol/bit_torrent/test_bit_torrent.cpp) is primarily unit/protocol/config coverage
 - it now also contains a real local downloader/seeder e2e scenario:
   one local tracker, one local seeder, one local downloader, and final file verification
 - that local e2e path has been rerun successfully multiple times through `test_bit_torrent`

@@ -1,6 +1,20 @@
 # Redis CLI Production Readiness
 
-This note covers the production defaults and operating checks for `libs/redis_cli`.
+This note covers the current production defaults and operating checks for
+`libs/redis_cli`. The public API is under `yuan/redis/`.
+
+## Public architecture
+
+- `AsyncRedisClient` is coroutine-native and requires an explicit
+  `coroutine::RuntimeView`.
+- `SyncRedisClient` uses an explicit `RedisIoContext`; it does not use a global
+  Redis runtime or singleton.
+- `RedisClientPool::acquire()` returns an RAII `PooledRedisClient` lease.
+- `RedisCommandsMixin` supplies typed command groups to async, sync, and pooled
+  clients.
+- `AsyncRedisSubscriber` and `SyncRedisSubscriber` are separate Pub/Sub clients;
+  Pub/Sub state is not mixed with ordinary command state.
+- Transactions use `multi_exec`; scripts use the typed script command group.
 
 ## Recommended Options
 
@@ -24,9 +38,11 @@ This note covers the production defaults and operating checks for `libs/redis_cl
 
 ## Pool Behavior
 
-- `RedisClientPool::init()` builds clients off to the side and publishes the completed pool atomically.
-- `get_round_robin_client()` skips clients that cannot reconnect and returns `nullptr` only when no usable client remains.
-- `RedisClientPool::stats()` reports pool size, connected clients, unhealthy clients, and closing state.
+- `RedisClientPool::init()` creates clients against the explicit `RedisIoContext`.
+- `acquire()` waits for an available lease and returns an empty optional on timeout
+  or while the pool is closing.
+- A lease returns its slot automatically on destruction; callers must not retain a
+  client reference beyond the lease lifetime.
 
 ## Observability
 

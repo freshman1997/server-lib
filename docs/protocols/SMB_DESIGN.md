@@ -1,5 +1,9 @@
 # SMB 协议实现设计文档
 
+> 当前实现状态以 `protocol/smb`、`server/services/smb`、NAS adapter 和
+> `test/protocol/smb` 为准。本文的协议状态机和安全边界是设计参考，服务
+> 生命周期使用 `Service::on_attach()` 与注入的 `shared_runtime`。
+
 ## 1. 概述
 
 本文档描述基于 `server-lib` 架构新增 SMB（Server Message Block）协议的完整实现设计。SMB 是 Windows 文件共享的核心协议，也是 NAS、域控、企业文件服务的基石。本实现覆盖 SMB2/SMB3 协议族（MS-SMB2），兼容 SMB1/CIFS（MS-CIFS）的基础协商，支持完整的文件共享、认证、加锁、Oplock/Lease、命名管道、DFS 等特性。
@@ -33,13 +37,13 @@
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                   Application (main.cpp)                     │
-│    add_typed_service<SmbService>(...)                        │
+│    add_service(SmbService definition/factory)                │
 ├─────────────────────────────────────────────────────────────┤
 │                    Service Layer                              │
 │    SmbService : Service                                      │
-│              : RuntimeContextAwareService                     │
+│              : Service::on_attach(RuntimeContext)              │
 │    - 持有 SmbServer (unique_ptr)                             │
-│    - 独立线程运行 NetworkRuntime                             │
+│    - 使用注入的 shared runtime；独立启动时才创建 owned runtime  │
 │    - 通过 EventBus 发布生命周期事件                           │
 ├─────────────────────────────────────────────────────────────┤
 │                    Protocol Layer                             │
@@ -1113,7 +1117,7 @@ smb_config.shares.push_back({
     .type = yuan::net::smb::ShareType::pipe
 });
 
-application.add_typed_service<yuan::server::SmbService>(
+application.add_service(
     "smb",
     std::make_shared<yuan::server::SmbService>(445, smb_config),
     "server.smb",

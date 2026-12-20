@@ -1,5 +1,9 @@
 # Shadowsocks 协议接入设计与实施清单（MVP -> 可用）
 
+> 当前实现状态以 `protocol/shadowsocks`、`server/services` 和对应测试为准。
+> 本文只保留协议编解码、密钥和 relay 设计；runtime 入口使用当前
+> `CoreRuntime`/`CoreApp` facade。
+
 ## 1. 目标与结论
 
 本文档给出在当前 `server-lib` 架构下接入 Shadowsocks 的最小可用实现方案（MVP），并明确后续可扩展路径。
@@ -40,8 +44,8 @@
 
 ### 4.1 可直接复用
 
-- 网络运行时与异步连接：`core/core/include/net/runtime/network_runtime.h`
-- 监听与连接上下文：`core/core/include/net/async/async_listener_host.h`
+- 网络运行时与异步连接：`core/runtime/include/net/runtime/network_runtime.h`
+- 监听与连接上下文：`core/runtime/include/net/async/async_listener_host.h`
 - SOCKS5 的会话与转发模型：`protocol/socks5/src/socks5_server.cpp`
 - OpenSSL EVP 封装与 AEAD 能力：`protocol/ssh/src/crypto/ssh_crypto_openssl.cpp`
 - 代理安全治理（ACL / SSRF / 限额）可直接借鉴：`server/proxy/include/forward_proxy_service.h`
@@ -192,7 +196,7 @@ struct ShadowsocksServerConfig {
 接口风格对齐现有服务：
 
 - `init() / start() / stop()`
-- 运行时注入（`RuntimeContextAwareService`）
+- 运行时注入（`Service::on_attach(const RuntimeContext&)` 与 `shared_runtime`）
 - 统一事件上报（accepted/rejected/timeout/close reason）
 
 ## 10. 测试策略

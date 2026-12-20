@@ -23,13 +23,16 @@ Already available:
 - Redis client library and plugin Redis storage wrapper.
 - CTest coverage for WebDAV and HTTP features.
 
-Important gaps:
+Current boundaries:
 
-- No unified NAS account/permission model yet.
-- WebDAV file transfer currently uses in-memory body paths, not streaming.
-- WebDAV locks and dead properties need Redis persistence.
-- No NAS service wrapper or config loader yet.
-- SMB/SFTP need shared storage/auth adapters and real client interop.
+- WebDAV, NAS service configuration, account/permission checks, Redis metadata,
+  locks, dead properties, admin APIs, health reporting, and streamed large-file
+  paths are implemented and covered by the NAS test targets.
+- SMB is an optional service feature and remains disabled unless explicitly
+  enabled in the NAS configuration.
+- SMB/SFTP interop and long-running cross-platform client coverage remain
+  deployment validation work; the implementation must not advertise those paths
+  as fully interchangeable with WebDAV yet.
 
 ## Architecture
 

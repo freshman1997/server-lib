@@ -94,7 +94,8 @@ See `docs/server/NAS_COMMERCIALIZATION_PLAN.md` for the production rollout gates
 
 - Keep security-critical code paths short, explicit, and unit-testable.
 - Prefer interface-level extension over protocol-specific `dynamic_cast` in runtime paths.
-- Add backward-compatible migration shims first, then add policy toggles to phase out legacy behavior.
+- Add new behavior directly to the current `CoreApp`/`CoreRuntime` APIs; do not add
+  compatibility shims for removed interfaces.
 - Any new feature must include one correctness test and one regression test.
 
 ## Recent Hardening Notes

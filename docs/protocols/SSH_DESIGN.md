@@ -1,5 +1,9 @@
 # SSH 协议实现设计文档
 
+> 当前实现状态以 `protocol/ssh`、`server/services/ssh`、`release/ssh` 及其
+> CTest 用例为准。本文件保留协议分层、算法协商和 session/channel 设计；
+> 服务生命周期使用当前 `CoreApp` API。
+
 ## 1. 概述
 
 本文档描述基于 `server-lib` 架构新增 SSH（Secure Shell）协议的完整实现设计。SSH 是最广泛使用的远程管理和文件传输安全协议，本实现覆盖 SSH-2.0 协议族（RFC 4250-4256），支持完整的传输层、认证层、连接层协议，以及 SFTP 子系统和端口转发功能。
@@ -158,13 +162,13 @@ SMB 是本项目中复杂度最高的协议实现，是 SSH 实现的最佳参�
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │                   Application (main.cpp)                      │
-│    add_typed_service<SshService>(...)                         │
+│    add_service(SshService definition/factory)                 │
 ├──────────────────────────────────────────────────────────────┤
 │                    Service Layer                              │
 │    SshService : Service                                      │
-│              : RuntimeContextAwareService                     │
+│              : Service::on_attach(RuntimeContext)              │
 │    - 持有 SshServer (unique_ptr)                             │
-│    - 独立线程运行 NetworkRuntime                              │
+│    - 使用注入的 shared runtime；独立启动时才创建 owned runtime   │
 │    - 通过 EventBus 发布生命周期事件                            │
 ├──────────────────────────────────────────────────────────────┤
 │                    Protocol Layer                             │
@@ -1494,7 +1498,7 @@ ssh_config.host_key_paths = {"/etc/ssh/ssh_host_ed25519_key"};
 ssh_config.auth_methods = {"publickey", "password"};
 ssh_config.enable_sftp = true;
 
-application.add_typed_service<yuan::server::SshService>(
+application.add_service(
     "ssh",
     std::make_shared<yuan::server::SshService>(ssh_config),
     "server.ssh",

@@ -1,10 +1,16 @@
 # Runtime Worker Placement Benchmark
 
+This is a historical verification record, not a pending task list. New benchmark
+runs should append a dated section with the build, host, command, and result.
+
 Date: 2026-05-14
 
 Host: Windows, MinGW Makefiles, GCC 12.2.0, `CMAKE_BUILD_TYPE=Release`
 
-The current benchmark is a core microbenchmark. It is useful as a regression guard for foundational runtime changes, but it does not yet measure the target HTTP worker-pool throughput limit. Add HTTP/reuse-port benchmark cases after the endpoint worker proof lands.
+The document contains both core microbenchmarks and HTTP worker-pool comparisons.
+The core microbenchmarks guard foundational runtime changes; the HTTP sections
+measure worker-pool throughput separately because the two workloads have different
+cost centers.
 
 Tables below report median `ops_per_s` from three consecutive runs.
 
@@ -385,9 +391,8 @@ Host: Linux, Ubuntu 20.04, kernel `5.15.0-125-generic`, x86_64, 4 logical CPUs.
 Build:
 
 - Yuan benchmark: `build-release-gcc14`, `CMAKE_BUILD_TYPE=Release`, GCC/G++ 14.3.0.
-- libuv: local `/home/yuan/codes/repos/network/libuv/build-release`, `CMAKE_BUILD_TYPE=Release`.
-- workflow: local `/home/yuan/codes/repos/network/workflow/build-release`, `CMAKE_BUILD_TYPE=Release`.
-- libevent: local `/home/yuan/codes/repos/network/libevent/build` debug static libraries. A Release configure attempt was blocked by this host's CMake 3.16 missing `CheckLinkerFlag`, so the libevent comparison is conservative and not strictly release-to-release.
+- libuv and workflow: locally built Release dependencies from the external benchmark checkout.
+- libevent: existing debug static libraries; the comparison is conservative and not release-to-release.
 
 Benchmark shape:
 
@@ -526,8 +531,7 @@ Date: 2026-05-18 to 2026-05-19
 Host/build:
 
 - Windows, MinGW GCC 12.2.0, `build-mingw-release`, `CMAKE_BUILD_TYPE=Release`.
-- External root: `D:/code/repos/network`.
-- libuv was built locally with MinGW static release output at `D:/code/repos/network/libuv/build-release/libuv.a`.
+- External comparison dependencies were built from the separate network benchmark checkout.
 - workflow was not included because its CMake currently rejects MinGW.
 - libevent was not included because the available `libevent-2.1.8-stable/lib/*.lib` artifacts are MSVC/Windows libraries and the benchmark's libevent implementation currently targets the pthread-style path.
 - Windows does not support the current `reuse_port` worker-pool path, so the existing Yuan/libuv worker-pool comparison fails for multi-worker runs. The IOCP backend below uses one completion port with multiple completion workers instead of port reuse.
@@ -538,7 +542,10 @@ Changes validated in this pass:
 - `HttpService::stop()` dispatches `HttpServer::stop()` onto the service runtime thread before host shutdown, preventing concurrent `sessions_` mutation during high-concurrency shutdown.
 - `PollPoller` now maintains fd-to-index state for O(1) channel updates/removals instead of scanning the poll fd vector on each write-interest change.
 - Core now has small Windows IOCP primitives used by the benchmark path, covering completion-port lifecycle, socket association, posted completions, blocking waits, overlapped socket creation, `AcceptEx` function loading/posting/address parsing, `ConnectEx` function loading/posting/context update, `WSARecv`/`WSASend` posting, IO cancellation, reusable completion-worker dispatch, a common `IocpOperation` carrier for native `OVERLAPPED` plus operation metadata, `IocpSocketContext` for per-socket generation/pending/closing state, and a reusable `IocpTcpEngine` that owns listener/connection accept-read-write-close dispatch.
-- `IocpTcpConnection` now implements the existing `Connection` and `StreamTransport` contracts enough for direct `ConnectionHandler` notification, event waiters, user data, close/error notification, shared response sends, and loopback engine coverage. It intentionally has no readiness `Channel`; IOCP completion dispatch is the transport event source.
+- `IocpTcpConnection` implements the `Connection` contract with direct
+  `ConnectionHandler` notification, event waiters, user data, close/error
+  notification, shared response sends, and loopback engine coverage. It has no
+  readiness channel; IOCP completion dispatch is the transport event source.
 - `IocpStreamAcceptor` plugs the IOCP engine into the existing `StreamAcceptor`/`AsyncListenerHost` path behind `ListenOptions::use_iocp`, so HTTP services can opt into IOCP without going through a benchmark-only server. Handler notification is dispatched back through `NetworkRuntime` to preserve the existing event-loop thread model.
 - `IocpTcpConnection::write()` now preserves the existing `Connection` contract by queueing into `output_buffer_`; `flush()` submits ordered overlapped sends and keeps output queued until completion. This is required because the HTTP stack writes headers through `append_output()`, writes the body through `write()`, and then calls `flush()`.
 - IOCP async listener coverage now includes coroutine `read_async`, `write_async`, and explicit `flush_async`, plus close-after-write drain semantics. The TCP engine also accepts IPv6 loopback listeners by creating listener and accepted sockets from the resolved address family.

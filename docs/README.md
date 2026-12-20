@@ -1,10 +1,13 @@
 # Documentation Index
 
-当前 `docs/` 以按域分类为主：`architecture/`、`protocols/`、`plugins/`、`server/`。
+`docs/` 按架构、协议、插件和服务端域分类。历史重构计划与已完成阶段的工作日志不再保留；
+架构现状以 `docs/architecture/CORE_REFACTOR_DECISIONS.md` 为准。
 
 ## Architecture
 
+- `docs/architecture/CORE_REFACTOR_DECISIONS.md`
 - `docs/architecture/RUNTIME_EXECUTION_MODEL.md`
+- `docs/architecture/RUNTIME_WORKER_PLACEMENT_BENCHMARK.md`
 
 ## Protocols
 
@@ -23,6 +26,7 @@
 
 - `docs/plugins/PLUGIN_SYSTEM_DESIGN.md`
 - `docs/plugins/LUA_PLUGIN_DESIGN.md`
+- `docs/plugins/PLUGIN_PROTOCOL_SERVICE_STATUS.md`
 
 ## Server
 

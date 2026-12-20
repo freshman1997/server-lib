@@ -1,5 +1,9 @@
 # SOCKS5 协议实现设计文档
 
+> 当前实现状态以 `protocol/socks5`、`server/services/socks5` 和
+> `test/protocol/socks5` 为准。本文保留协议状态机和 relay 设计，服务
+> 生命周期使用 `Service::on_attach()` 与 `AsyncListenerHost`。
+
 ## 1. 概述
 
 本文档描述基于现有 `server-lib` 架构新增 SOCKS5 代理协议的实现设计。SOCKS5（RFC 1928）是一种应用层代理协议，支持 TCP 连接代理和用户认证（RFC 1929），可作为网络代理、内网穿透、流量转发等场景的基础组件。
@@ -20,11 +24,11 @@
 ```
 ┌─────────────────────────────────────────────┐
 │              Application (main.cpp)          │
-│   add_typed_service<Socks5Service>(...)      │
+│   add_service(Socks5Service definition/factory) │
 ├─────────────────────────────────────────────┤
 │           Service Layer                      │
 │   Socks5Service : Service                    │
-│                 : RuntimeContextAwareService  │
+│                 : Service::on_attach(RuntimeContext) │
 │   - 持有 Socks5Server (unique_ptr)           │
 │   - 独立线程运行 event_loop_->loop()          │
 │   - 通过 EventBus 发布生命周期事件             │
@@ -61,8 +65,8 @@
           ▼
 ┌──────────────────────────────────────┐
 │         Socks5Server                 │
-│  : ConnectionHandler                 │
-│  : ConnectorHandler                  │
+│  - AsyncListenerHost + session state │
+│  - ConnectorHandler for upstream     │
 │──────────────────────────────────────│
 │  - poller_ / event_loop_ / acceptor_ │
 │  - timer_manager_                    │
@@ -128,7 +132,7 @@
 ┌──────────────────────────────┐
 │       Socks5Service          │
 │  : Service                   │
-│  : RuntimeContextAwareService│
+│  : on_attach(RuntimeContext) │
 │──────────────────────────────│
 │  - port_                     │
 │  - server_: unique_ptr       │
@@ -394,7 +398,7 @@ yuan::net::socks5::Socks5ServerConfig socks5_config;
 socks5_config.enable_auth = false;
 socks5_config.enable_connect = true;
 
-application.add_typed_service<yuan::server::Socks5Service>(
+application.add_service(
     "socks5",
     std::make_shared<yuan::server::Socks5Service>(1080, socks5_config),
     "server.socks5",
@@ -434,7 +438,7 @@ class Socks5Handler {
 
 | 特性 | HttpServer | WebSocketServer | Socks5Server |
 |------|-----------|-----------------|-------------|
-| 基类 | ConnectionHandler | 内部 ServerData 继承 ConnectionHandler | ConnectionHandler + ConnectorHandler |
+| 基类 | AsyncListenerHost | 内部 ServerData 继承 ConnectionHandler | AsyncListenerHost + ConnectorHandler |
 | 运行时 | Poller + EventLoop + TimerManager | Poller + EventLoop + TimerManager | Poller + EventLoop + TimerManager |
 | 服务包装 | HttpService | WebSocketService | Socks5Service |
 | 会话管理 | HttpSession (unordered_map) | WebSocketConnection (unordered_map) | Socks5Session (unordered_map) |
@@ -443,9 +447,9 @@ class Socks5Handler {
 
 ## 11. 关键设计决策
 
-### 11.1 Socks5Server 同时实现 ConnectionHandler 和 ConnectorHandler
+### 11.1 Socks5Server 使用 listener facade 和 ConnectorHandler
 
-- `ConnectionHandler`：处理客户端连接的 on_connected/on_read/on_close
+- `AsyncListenerHost`：管理客户端连接、accept、session coroutine 和关闭流程
 - `ConnectorHandler`：处理到远程目标的连接结果回调
 - 两者在同一个 EventLoop 中运行，避免跨线程问题
 

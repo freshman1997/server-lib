@@ -8,9 +8,9 @@
 
 ## 1. 重构背景与核心原则
 
-现状 `core/` 存在分层漂移与历史包袱叠加问题：
-- `core/base` 混杂过时工具（`owner_ptr.h`、`singleton.h`、`error.h`、空 `time.cpp`），`utils/` 分类混乱，而本该属于基础层的 `buffer`、`thread`、`eventbus`、`endian`、`platform`、`api` 却挂在 `core/core` 下。
-- `core/core` 目录命名冗余且 CMake 靠 `GLOB_RECURSE + REMOVE_ITEM` 拼凑；`coroutine/` 膨胀为 14 个文件，存在双份 `RuntimeView`、三文件循环依赖拆分、悬垂指针/UAF 隐患、6 个 I/O Awaiter 大面积重复、以及 `Connection` 内部三套并行事件分发机制。
+重构前的 `core/` 存在分层漂移与历史包袱叠加问题（以下仅用于解释当前设计）：
+- 重构前的 `core/base` 混杂过时工具（`owner_ptr.h`、`singleton.h`、`error.h`、空 `time.cpp`），`utils/` 分类混乱，而本该属于基础层的 `buffer`、`thread`、`eventbus`、`endian`、`platform`、`api` 位于错误的旧 core 目录。
+- 旧 runtime 目录命名冗余且 CMake 靠 `GLOB_RECURSE + REMOVE_ITEM` 拼凑；`coroutine/` 膨胀为 14 个文件，存在双份 `RuntimeView`、三文件循环依赖拆分、悬垂指针/UAF 隐患、6 个 I/O Awaiter 大面积重复、以及 `Connection` 内部三套并行事件分发机制。
 - `core/app` 中 `Bootstrap` 膨胀至 1,560 行且重启/熔断状态机完整复制两份；`RuntimeContext` 平铺 25 个字段且有 3 个重叠的 worker 数量字段；`Service` 混入指标钩子却缺少上下文注入、服务依赖图和健康检查。
 
 ### 核心设计原则
@@ -29,14 +29,14 @@ core/
 ├── base/                               # Target: CoreBase（纯 C++20 基础设施，零网络/零日志）
 │   ├── CMakeLists.txt
 │   ├── include/base/
-│   │   ├── api.h                       # 导出宏（原 core/core/include/api/api.h）
-│   │   ├── endian.h                    # 字节序工具（原 core/core/include/endian/endian.hpp）
-│   │   ├── platform.h                  # 跨平台错误与初始化守卫（原 core/core/include/platform/native_platform.h）
+│   │   ├── api.h                       # 导出宏
+│   │   ├── endian.h                    # 字节序工具
+│   │   ├── platform.h                  # 跨平台错误与初始化守卫
 │   │   ├── scope_guard.h               # RAII 退出守卫（原 algorithm/scope_guard.h）
 │   │   ├── time.h                      # 纯时钟接口 + time::test 测试时钟（去掉全局可变 tick 状态）
 │   │   ├── sync/
 │   │   │   └── spinlock.h              # 带 CPU pause / yield 退避的自旋锁
-│   │   ├── buffer/                     # 从 core/core 迁入
+│   │   ├── buffer/                     # 基础缓冲区
 │   │   │   ├── options.h
 │   │   │   ├── byte_buffer.h
 │   │   │   ├── byte_buffer_reader.h
@@ -69,14 +69,14 @@ core/
 │   │   │   └── sliding_window_rate_limiter.h
 │   │   ├── system/
 │   │   │   └── resource_usage.h
-│   │   ├── thread/                     # 从 core/core 迁入（零 Logger 依赖）
+│   │   ├── thread/                     # 线程基础设施（零 Logger 依赖）
 │   │   │   └── thread_pool.h
-│   │   └── eventbus/                   # 从 core/core 迁入
+│   │   └── eventbus/                   # 进程内事件总线
 │   │       ├── event_bus.h
 │   │       └── event_type_registry.h
 │   └── src/                            # 与 include/base/ 对称
 │
-├── runtime/                            # Target: CoreRuntime（原 core/core，事件循环 + 定时器 + 协程 + 网络）
+├── runtime/                            # Target: CoreRuntime（事件循环 + 定时器 + 协程 + 网络）
 │   ├── CMakeLists.txt                  # 显式列出源文件，删除 CoreSocket/CorePoller/CoreThread 碎片
 │   ├── include/
 │   │   ├── event/
@@ -91,7 +91,7 @@ core/
 │   │   │   ├── heap_timer_manager.h
 │   │   │   ├── wheel_timer.h
 │   │   │   └── wheel_timer_manager.h
-│   │   ├── coroutine/                  # 14 文件收敛为 5 个正交核心文件（纯异步，移除 sync_wait）
+│   │   ├── coroutine/                  # 收敛后的正交核心文件（纯异步）
 │   │   │   ├── task.h
 │   │   │   ├── runtime_view.h
 │   │   │   ├── completion_event.h
@@ -101,9 +101,9 @@ core/
 │   │       ├── socket/                 # 可移动 RAII Socket + 值语义 InetAddress（零 SSL 耦合）
 │   │       ├── poller/                 # IoEvent + 纯 fd 接口 Poller（移除 Channel 与死代码 PollScheduler）
 │   │       ├── iocp/
-│   │       ├── handler/                # 仅保留 ConnectionHandler / ConnectorHandler（移除 EventHandler / SelectHandler / make_non_owning_handler）
+│   │       ├── handler/                # ConnectionHandler / ConnectorHandler
 │   │       ├── security/
-│   │       ├── connection/             # Connection + ConnectionWaiterSet（移除 StreamTransport / ConnectionHandle / ConnectionView）
+│   │       ├── connection/             # Connection + ConnectionWaiterSet
 │   │       ├── acceptor/               # 工厂返回 unique_ptr，移除 StreamListener 与 Channel 暴露
 │   │       ├── connector/
 │   │       ├── runtime/                # NetworkRuntime 始终独占组件（非拥有视图统一用 RuntimeView）
@@ -142,7 +142,7 @@ core/
 - `core/base/include/singleton/singleton.h`：移除头文件内 `using namespace std;` 与错误模板参数单例，不再在 `core/` 内提供全局单例工具。
 - `core/base/include/base/error.h`：移除仅包含 4 个 `set_error` 重载的薄壳头文件。
 - `core/base/src/base/time.cpp`：移除空壳源文件。
-- `core/core/include/thread/runnable.h`：由 `std::function<void()>` / 模板 `submit` 统一表达任务，移除多余虚基类。
+- 旧 `thread/runnable.h`：由 `std::function<void()>` / 模板 `submit` 统一表达任务，移除多余虚基类。
 
 ### 3.2 迁移与整理
 - **迁入基础设施**：`api.h`、`endian.h`、`platform.h`、`buffer/*`、`thread/thread_pool.h`、`eventbus/*` 迁入 `core/base`，使纯内存/并发/基础设施与网络栈解耦。
@@ -159,13 +159,13 @@ core/
 
 ---
 
-## 4. `core/runtime`（原 `core/core`）重构决策
+## 4. `core/runtime` 重构决策
 
 ### 4.1 协程层大幅精简（14 → 5 文件，纯异步模型）
 
 | 变更 | 说明 |
 |---|---|
-| **删除** `sync_wait.h` | 纯协程异步架构，不再提供同步阻塞等待桥接；同步移除 `EventLoopExitReason`、`EventLoop::request_coroutine_resume()` 与 `RuntimeView::request_resume()`，`EventLoop::loop()` / `NetworkRuntime::run()` 直接返回 `void`（仅在 `test/core/coroutine_test_helper.h` 保留单测驱动辅助）。 |
+| **收口** 协程驱动 | 生产代码使用 `Task<T>`、`RuntimeView`、`CompletionEvent` 和统一 `io_awaitable.h`；同步边界只由显式拥有运行时的适配器（例如 `RedisIoContext`）提供。 |
 | **删除** `scheduler.h` + `scheduler.cpp` | 虚基类 `Scheduler` 只有一个实现，直接通过 `EventLoop::post_coroutine` 调度。 |
 | **删除** `connection_event_awaitable.h` | 全仓 0 调用的死代码。 |
 | **删除** `runtime.h`、`runtime_view.hpp` | 打破 `RuntimeView` ↔ I/O Awaiter 循环依赖后无需三文件拆分。 |
@@ -180,16 +180,16 @@ core/
 - **彻底移除 `Channel`、`EventHandler`、`SelectHandler`、`PollScheduler`**：
   - 在 `net/poller/poller.h` 引入强类型位掩码 `IoEvent`（`none`/`read`/`write`/`except`），`Poller` 直接操作 `(fd, IoEvent, generation)`，彻底解耦 `Channel*`。
   - 在 `EventLoop` 中引入可移动 RAII 句柄 **`FdWatch`**（替代外部 `Channel` 与 `ExternalFdRegistration`）：`loop.watch_fd(fd, events, callback)` 自动注册、更新与析构反注册，线程安全；`TcpConnection`、`TcpAcceptor`、`UdpAcceptor` 不再持有 `unique_ptr<Channel>` 与假 `shared_ptr`（`self_handler_owner_`）。
-  - 删除单实现虚基类 `EventHandler`（直接使用 `EventLoop*`）、删除 `SelectHandler`、删除仅用于暴露 `Channel*` 的 `StreamTransport` / `StreamListener`，`DatagramEndpoint` 改为语义化的 `enable_write_interest()`；`IocpTcpConnection` / `IocpStreamAcceptor` 不再被迫实现空壳 Reactor 方法。
+  - 删除单实现虚基类 `EventHandler`（直接使用 `EventLoop*`）、删除 `SelectHandler`、删除仅用于暴露 `Channel*` 的旧适配层，`DatagramEndpoint` 改为语义化的 `enable_write_interest()`；`IocpTcpConnection` / `IocpStreamAcceptor` 不再被迫实现空壳 Reactor 方法。
 - **统一智能指针与所有权模型**：
   - `Socket` 改造为可移动 RAII 值类型（`InetAddress` 改为直接值成员），移除 `Socket::connect()` 对 `SSLHandler` 的耦合，修正 `set_none_block` → `set_non_blocking`。
   - 工厂函数全面消除裸指针移交：`create_stream_acceptor(Socket)` / `create_datagram_acceptor(Socket, ...)` 返回 `std::unique_ptr`，`create_stream_connection(Socket)` 按值接收 `Socket`，`create_datagram_connection(..., std::unique_ptr<UdpAdapter>)`。
-  - 删除 `ConnectionHandle` 与 `ConnectionView`，全仓统一使用 `ConnectionPtr`（`std::shared_ptr<Connection>`）表达共享所有权、`Connection&` 表达非拥有借用。
-  - 删除 `make_non_owning_handler`、`make_aliasing_handler`、`FilteredConnectionHandler`，统一用真实的 `std::shared_ptr<ConnectionHandler>`；`Connection` / `Acceptor` 仅保留单一 `connection_handler()` 返回 `std::shared_ptr<ConnectionHandler>`。
+  - 全仓使用 `ConnectionPtr`（`std::shared_ptr<Connection>`）表达共享所有权、`Connection&` 表达短期非拥有借用；运行时对象的长期借用返回 `NonOwningPtr<T>`。
+  - 删除旧的 handler ownership helper 与 `FilteredConnectionHandler`，统一用真实的 `std::shared_ptr<ConnectionHandler>`；`Connection` / `Acceptor` 仅保留单一 `connection_handler()` 返回 `std::shared_ptr<ConnectionHandler>`。
   - 抽取 `ConnectionWaiterSet`（`net/connection/connection_waiter_set.h`）瘦身 `Connection` 基类，移除冗余 `FlushPolicy` / `send_owned` 与 `pending_read_coroutine_`。
 - **UDP 传输栈现代化重构**：
-  - 删除 `DatagramTransport` 混入接口与 `UdpInstance::input_packet_` 旁路字段，`UdpInstance` 直接管理 `std::shared_ptr<UdpConnection>` 并将收到的数据报通过 `UdpConnection::deliver_datagram(ByteBuffer)` 显式传递。
-  - `UdpConnection` 仅继承 `Connection`（不再多继承 `TimerTask` / `SelectHandler` / `DatagramTransport`），采用 lambda 弱引用定时器和统一的按报文本身边界排队的发送队列（不再把 UDP 数据报按字节流切分，修正活跃连接误判空闲超时 bug，且不再强制要求安装 `ConnectionHandler` 才能 `flush`）。
+  - 删除旧 datagram transport 混入接口与 `UdpInstance::input_packet_` 旁路字段，`UdpInstance` 直接管理 `std::shared_ptr<UdpConnection>` 并将收到的数据报通过 `UdpConnection::deliver_datagram(ByteBuffer)` 显式传递。
+  - `UdpConnection` 仅继承 `Connection`，采用 lambda 弱引用定时器和统一的按报文本身边界排队的发送队列（不再把 UDP 数据报按字节流切分，修正活跃连接误判空闲超时 bug，且不再强制要求安装 `ConnectionHandler` 才能 `flush`）。
   - `UdpAdapter` 补齐虚析构并由 `std::unique_ptr<UdpAdapter>` 独占持有；`KcpAdapter` 移除 `TimerTask` 继承改为 lambda 定时器。
   - `DatagramAcceptor` / `UdpAcceptor` 改用 `Socket` 值语义 + `FdWatch` RAII，并提供 `connect_peer()` 供 `AsyncDatagramClient` / `DatagramClientSession` 直接建立对端会话（消除客户端伪造 `on_recv()` 与 `dynamic_pointer_cast`）。
 - **`NetworkRuntime` 收敛**：
@@ -214,7 +214,7 @@ core/
 ### 5.2 重构 `Service` 接口、生命周期与依赖管理
 - **统一 `Service` 基类**（`app/service.h`）：
   - 统一生命周期返回契约：`init()` / `start()` / `run()` / `stop()` 均返回 `bool`。
-  - 直接提供 `virtual void on_attach(const RuntimeContext &context) {}`，**删除 `RuntimeContextAwareService` 与 `dynamic_cast`**。
+  - 直接提供 `virtual void on_attach(const RuntimeContext &context) {}`，服务统一覆写该方法。
   - 移除 `resource_usage_timer_manager()` 与 `resource_usage_report_name()` 指标污染。
   - 增加 `HealthStatus`（`healthy` / `degraded` / `unhealthy`）与 `virtual HealthStatus health() const { return HealthStatus::healthy; }`。
   - 明确 `ServiceState`（`created` / `initialized` / `running` / `stopping` / `stopped` / `failed`）。
@@ -222,7 +222,7 @@ core/
   - `ServiceDescriptor` 增加 `std::vector<std::string> depends_on`，移除未使用的 `contract_id` / `contract_version`。
   - `Application::init()` / `start()` 按拓扑序执行，中途失败时逆序回滚已初始化/启动的服务并反注册 `ServiceRegistry`；`stop()` 按逆拓扑序停止并捕获单服务异常；补全全部内置生命周期/supervisor 事件类型注册。
   - 新增 `validate_worker_plan()`，在多 worker 启动前校验同 worker 依赖共置、重复服务与循环依赖。
-  - 精简 `ServiceRegistry`：移除 `std::any`、`register_typed_service`、`find_typed_service` 与 `Application::add_typed_service` 旁路，`find_service_as<T>()` 统一基于 `std::dynamic_pointer_cast<T>`。
+  - 精简 `ServiceRegistry`：移除 `std::any` 和旧 typed-registration 旁路，`find_service_as<T>()` 统一基于 `std::dynamic_pointer_cast<T>`。
   - 分离 `ApplicationEvent` 与 `ServiceEvent` 字段，消除服务字段冗余。
 - **删除 `RuntimePlan`**（`runtime_plan.h/.cpp`）：模式校验收敛到 `Application`/`Bootstrap` 内部。
 - **`ResourceUsageReporter` 去全局化**：移除文件级全局静态 `process_reporter_running` / `process_reporter`，由 `Application` 或调用方按实例持有并随生命周期启停。
@@ -241,7 +241,7 @@ core/
 ## 6. `test/core` 同步重构决策
 
 - 同步更新 `test/core/CMakeLists.txt` 链接目标为 `CoreBase`、`CoreRuntime`、`CoreApp`（以及独立的 `Logger`）。
-- 按新头文件与新 API 全面迁移 `test/core/` 下所有单测，删除已移除旧 API（`schedule_handle`、`sync_wait_locked`、`owner_ptr`、`RuntimePlan`、`RuntimeContextAwareService` 等）的测试代码。
+  - 按新头文件与新 API 全面迁移 `test/core/` 下所有单测，删除旧 API 的测试路径，补充 worker、NonOwningPtr、waiter、Redis 和 shutdown 回归。
 - 补充新架构关键能力测试：
   - 协程 Awaiter 析构取消安全（无 UAF / timer 正确取消）、`CompletionEvent` 超时与提前析构。
   - `Application` 服务依赖拓扑排序、循环依赖检测、逆序停机与健康检查聚合。
@@ -253,7 +253,7 @@ core/
 
 ### 实施顺序
 1. **Phase 1 — `core/base`**：目录重整、迁入基础模块、清理旧文件、更新 `CoreBase` CMake 与相关 `test/core` 单测。
-2. **Phase 2 — `core/runtime`**：目录重命名 `core/core` → `core/runtime`、精简协程层 14→6、收敛 `Connection` 与 `NetworkRuntime`、清理 CMake 碎片、迁移 `test/core` 网络与协程单测。
+2. **Phase 2 — `core/runtime`**：精简协程层、收敛 `Connection` 与 `NetworkRuntime`、清理 CMake 碎片、迁移 `test/core` 网络与协程单测。
 3. **Phase 3 — `core/app`**：`include/app/` 规范化、拆分 `RuntimeContext`、升级 `Service`/`Application`（依赖图+健康检查）、抽离 `WorkerSupervisor` 重写 `Bootstrap`、去全局化 `ResourceUsageReporter`、迁移并补充 `test/core` 应用层单测。
 4. **Phase 4 — 验证**：编译并运行全部 `test/core` 测试套件，确认 100% 通过。
 
@@ -267,14 +267,13 @@ core/
   - `yuan::base::owner_ptr(x)` → `x.get()`。
   - `NetworkRuntime::RuntimeView` → `yuan::coroutine::RuntimeView`。
   - `runtime.read/write/flush/close(...)` → `yuan::coroutine::async_read/write/flush/close(runtime, ...)`。
-  - `sync_wait` / `sync_wait_locked` → 已移除，外层客户端统一改为纯协程异步接口（`Task<T>` / `co_await`）。
-  - `Channel` / `EventHandler` / `SelectHandler` / `StreamTransport` / `StreamListener` → 已移除，外部 fd 监听统一使用 `EventLoop::watch_fd()` 返回的 RAII `FdWatch`。
-  - `ConnectionHandle` / `ConnectionView` → 已移除，统一使用 `ConnectionPtr`（`std::shared_ptr<Connection>`）或 `Connection&`。
-  - `make_non_owning_handler` → 已移除，统一使用真实 `std::shared_ptr<ConnectionHandler>`。
+  - 旧同步桥接与旧 handler/channel 适配层 → 已移除；生产 I/O 统一使用 `Task<T>` / `co_await`、`ConnectionWaiterSet` 和 `EventLoop::watch_fd()` 返回的 RAII `FdWatch`。
+  - 长期连接所有权 → `ConnectionPtr`；运行时组件借用 → `NonOwningPtr<T>`；当前调用栈借用 → 引用。
+  - 旧 handler ownership helper → 已移除，统一使用真实 `std::shared_ptr<ConnectionHandler>`。
   - `Socket` 改为可移动值类型，`create_stream_acceptor(Socket)` / `create_datagram_acceptor(Socket, ...)` 返回 `std::unique_ptr`；`set_none_block` → `set_non_blocking`。
-  - `RuntimeContextAwareService` → 覆写 `Service::on_attach(const RuntimeContext &)`；`Service::start()` 返回 `bool`。
+  - 服务上下文注入 → 覆写 `Service::on_attach(const RuntimeContext &)`；`Service::start()` 返回 `bool`。
   - `RuntimeContext` 平铺字段 → `context.config` / `context.worker` / `context.service` / `context.services`；移除 `WorkerProcessMode`。
-- `ServiceRegistry::register_typed_service` / `find_typed_service` / `Application::add_typed_service` → 已移除，统一使用 `add_service` + `find_service_as<T>()`。
+  - 旧 typed service registration → 已移除，统一使用 `add_service` + `find_service_as<T>()`。
 
 ---
 
