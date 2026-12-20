@@ -3,6 +3,7 @@
 #include "formatter.h"
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #ifdef _WIN32
@@ -11,6 +12,8 @@
 #endif
 #include <io.h>
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace yuan::log
@@ -53,7 +56,23 @@ static std::wstring utf8_to_wide(const std::string& utf8)
     MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wstr.data(), len);
     return wstr;
 }
+#endif
 
+static std::string strip_ansi_codes(const std::string& s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\x1b' && i + 1 < s.size() && s[i + 1] == '[') {
+            while (i < s.size() && s[i] != 'm') ++i;
+            continue;
+        }
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+#ifdef _WIN32
 static bool is_real_console()
 {
     static int result = -1;
@@ -95,19 +114,14 @@ static bool enable_virtual_terminal()
     state = SetConsoleMode(h_stdout, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) ? 1 : 0;
     return state == 1;
 }
-
-static std::string strip_ansi_codes(const std::string& s)
+#else
+static bool use_ansi_colors()
 {
-    std::string out;
-    out.reserve(s.size());
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] == '\x1b' && i + 1 < s.size() && s[i + 1] == '[') {
-            while (i < s.size() && s[i] != 'm') ++i;
-            continue;
-        }
-        out.push_back(s[i]);
-    }
-    return out;
+    static const bool enabled = []() {
+        const char* no_color = std::getenv("NO_COLOR");
+        return (no_color == nullptr || no_color[0] == '\0') && ::isatty(STDOUT_FILENO) == 1;
+    }();
+    return enabled;
 }
 #endif
 
@@ -129,7 +143,8 @@ static void console_output(const std::string& text)
         _write(_fileno(stdout), clean.data(), static_cast<unsigned int>(clean.size()));
     }
 #else
-    std::fwrite(text.data(), 1, text.size(), stdout);
+    const auto output = use_ansi_colors() ? text : strip_ansi_codes(text);
+    std::fwrite(output.data(), 1, output.size(), stdout);
 #endif
     std::fflush(stdout);
 }
