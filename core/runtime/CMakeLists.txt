@@ -83,7 +83,19 @@ if (UNIX OR APPLE)
         target_link_libraries(CoreRuntime PUBLIC CoreBase kcp ssl crypto dl -pthread Logger)
     endif()
 elseif (MINGW)
-    target_link_libraries(CoreRuntime PUBLIC CoreBase kcp ssl crypto ws2_32 crypt32 Logger)
+    if (EXISTS "${YUAN_OPENSSL_ROOT}/libssl.a" AND
+        EXISTS "${YUAN_OPENSSL_ROOT}/libcrypto.a")
+        target_link_libraries(CoreRuntime PUBLIC
+            CoreBase
+            kcp
+            "${YUAN_OPENSSL_ROOT}/libssl.a"
+            "${YUAN_OPENSSL_ROOT}/libcrypto.a"
+            ws2_32
+            crypt32
+            Logger)
+    else()
+        target_link_libraries(CoreRuntime PUBLIC CoreBase kcp ssl crypto ws2_32 crypt32 Logger)
+    endif()
 elseif (WIN32)
     target_link_libraries(CoreRuntime PUBLIC CoreBase kcp libssl libcrypto ws2_32 crypt32 Logger)
 endif()
