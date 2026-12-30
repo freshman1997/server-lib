@@ -380,8 +380,11 @@ namespace yuan::net
                     const auto send_size = static_cast<int>((std::min)(readable, static_cast<std::size_t>(INT_MAX)));
                     ret = ::send(socket_.fd(), buffer.read_ptr(), send_size, 0);
                     write_error = ret < 0 ? platform::GetLastNativeError() : 0;
-#else
+#elif defined(MSG_NOSIGNAL)
                     ret = ::send(socket_.fd(), buffer.read_ptr(), readable, MSG_NOSIGNAL);
+                    write_error = ret < 0 ? platform::GetLastNativeError() : 0;
+#else
+                    ret = ::send(socket_.fd(), buffer.read_ptr(), readable, 0);
                     write_error = ret < 0 ? platform::GetLastNativeError() : 0;
 #endif
                     YUAN_NET_PROFILE_TCP_SEND(true, readable, ret, ret < 0 && is_transient_error(write_error));
@@ -475,8 +478,11 @@ namespace yuan::net
 #ifdef _WIN32
         ret = ::send(socket_.fd(), data.data(), static_cast<int>(data.size()), 0);
         write_error = ret < 0 ? platform::GetLastNativeError() : 0;
-#else
+#elif defined(MSG_NOSIGNAL)
         ret = ::send(socket_.fd(), data.data(), data.size(), MSG_NOSIGNAL);
+        write_error = ret < 0 ? platform::GetLastNativeError() : 0;
+#else
+        ret = ::send(socket_.fd(), data.data(), data.size(), 0);
         write_error = ret < 0 ? platform::GetLastNativeError() : 0;
 #endif
 
@@ -568,8 +574,11 @@ namespace yuan::net
 #ifdef _WIN32
                 ret = ::send(socket_.fd(), front->read_ptr(), static_cast<int>(front->readable_bytes()), 0);
                 write_error = ret < 0 ? platform::GetLastNativeError() : 0;
-#else
+#elif defined(MSG_NOSIGNAL)
                 ret = ::send(socket_.fd(), front->read_ptr(), front->readable_bytes(), MSG_NOSIGNAL);
+                write_error = ret < 0 ? platform::GetLastNativeError() : 0;
+#else
+                ret = ::send(socket_.fd(), front->read_ptr(), front->readable_bytes(), 0);
                 write_error = ret < 0 ? platform::GetLastNativeError() : 0;
 #endif
                 YUAN_NET_PROFILE_TCP_SEND(false, front->readable_bytes(), ret, ret < 0 && is_transient_error(write_error));

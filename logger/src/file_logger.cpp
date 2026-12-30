@@ -24,17 +24,48 @@ namespace yuan::log
 namespace
 {
 
+static fs::path path_from_string(const std::string& text)
+{
+#ifdef _WIN32
+    if (text.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                                  static_cast<int>(text.size()), nullptr, 0);
+    UINT cp = CP_UTF8;
+    DWORD flags = MB_ERR_INVALID_CHARS;
+    if (len <= 0) {
+        cp = CP_ACP;
+        flags = 0;
+        len = MultiByteToWideChar(cp, flags, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    }
+    if (len <= 0) return {};
+    std::wstring wide(static_cast<size_t>(len), L'\0');
+    MultiByteToWideChar(cp, flags, text.data(), static_cast<int>(text.size()), wide.data(), len);
+    return fs::path(std::move(wide));
+#else
+    return fs::path(text);
+#endif
+}
+
+static std::string path_to_utf8(const fs::path& p)
+{
+    const auto u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
 static std::string get_process_name()
 {
-    char buf[512] = {0};
 #ifdef _WIN32
-    const DWORD len = GetModuleFileNameA(nullptr, buf, sizeof(buf));
-    if (len == 0 || len >= sizeof(buf)) return "app";
+    wchar_t wbuf[32768] = {0};
+    const DWORD len = GetModuleFileNameW(nullptr, wbuf, static_cast<DWORD>(std::size(wbuf)));
+    if (len == 0 || len >= std::size(wbuf)) return "app";
+    const fs::path exe_path(std::wstring(wbuf, len));
+    const std::string stem = path_to_utf8(exe_path.stem());
+    return stem.empty() ? "app" : stem;
 #else
+    char buf[512] = {0};
     const ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (len <= 0) return "app";
     buf[len] = '\0';
-#endif
 
     std::string path(buf);
     const size_t slash = path.find_last_of("/\\");
@@ -44,6 +75,7 @@ static std::string get_process_name()
     if (dot != std::string::npos) path = path.substr(0, dot);
 
     return path.empty() ? "app" : path;
+#endif
 }
 
 static inline LogItem make_log_item(Level level, const std::string& msg, const std::string& name,
@@ -234,12 +266,14 @@ bool FileLogger::ensure_file_open()
 {
     if (ofs_.is_open()) return true;
 
+    const fs::path dir_path = path_from_string(config_.log_path);
+    const fs::path full_path = dir_path / path_from_string(config_.log_file_name);
     try {
-        fs::create_directories(config_.log_path);
+        std::error_code ec;
+        fs::create_directories(dir_path, ec);
     } catch (...) {
     }
 
-    const auto full_path = config_.log_path + "/" + config_.log_file_name;
     ofs_.open(full_path, std::ios::out | std::ios::app | std::ios::binary);
     if (!ofs_.is_open()) {
         initialized_ = false;
@@ -258,8 +292,10 @@ void FileLogger::do_rotate()
 {
     if (ofs_.is_open()) ofs_.close();
 
-    const auto base_path = config_.log_path + "/" + config_.log_file_name;
-    if (!fs::exists(base_path)) {
+    const fs::path dir_path = path_from_string(config_.log_path);
+    const fs::path base_path = dir_path / path_from_string(config_.log_file_name);
+    std::error_code exists_ec;
+    if (!fs::exists(base_path, exists_ec)) {
         current_file_size_.store(0, std::memory_order_relaxed);
         last_open_date_ = (config_.rotate_policy == RotatePolicy::hourly) ? current_datetime_hour_str()
                                                                           : current_date_str();
@@ -287,15 +323,17 @@ void FileLogger::do_rotate()
 
     int max_idx = 0;
     for (int i = 1; i <= config_.backup_count + 10; ++i) {
-        const auto candidate = base_path + "." + time_part + "." + std::to_string(i);
-        if (fs::exists(candidate)) {
+        const fs::path candidate = dir_path / path_from_string(config_.log_file_name + "." + time_part + "." + std::to_string(i));
+        std::error_code cand_ec;
+        if (fs::exists(candidate, cand_ec)) {
             max_idx = i;
         }
     }
 
     bool renamed = false;
     try {
-        fs::rename(base_path, base_path + "." + time_part + "." + std::to_string(max_idx + 1));
+        const fs::path target = dir_path / path_from_string(config_.log_file_name + "." + time_part + "." + std::to_string(max_idx + 1));
+        fs::rename(base_path, target);
         renamed = true;
     } catch (...) {
     }
@@ -312,22 +350,24 @@ void FileLogger::clean_old_backups()
 {
     if (config_.backup_count <= 0) return;
 
-    const auto base_path = config_.log_path + "/" + config_.log_file_name;
+    const fs::path dir_path = path_from_string(config_.log_path);
+    const std::string prefix = config_.log_file_name + ".";
 
     struct BackupInfo
     {
-        std::string path;
+        fs::path path;
         fs::file_time_type mtime;
     };
 
     std::vector<BackupInfo> backups;
     try {
-        if (!fs::exists(config_.log_path)) return;
+        std::error_code ec;
+        if (!fs::exists(dir_path, ec)) return;
 
-        for (const auto& entry : fs::directory_iterator(config_.log_path)) {
-            const auto path = entry.path().string();
-            if (path.rfind(base_path + ".", 0) == 0) {
-                backups.push_back({path, fs::last_write_time(entry)});
+        for (const auto& entry : fs::directory_iterator(dir_path, ec)) {
+            const auto name = path_to_utf8(entry.path().filename());
+            if (name.rfind(prefix, 0) == 0) {
+                backups.push_back({entry.path(), fs::last_write_time(entry)});
             }
         }
     } catch (...) {
@@ -342,7 +382,8 @@ void FileLogger::clean_old_backups()
     const int to_remove = static_cast<int>(backups.size()) - config_.backup_count;
     for (int i = 0; i < to_remove; ++i) {
         try {
-            fs::remove(backups[static_cast<size_t>(i)].path);
+            std::error_code rm_ec;
+            fs::remove(backups[static_cast<size_t>(i)].path, rm_ec);
         } catch (...) {
         }
     }

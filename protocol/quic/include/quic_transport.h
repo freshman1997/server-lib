@@ -126,6 +126,7 @@ public:
         return false;
     }
     virtual State state() const noexcept = 0;
+    virtual uint64_t rtt_ms() const noexcept { return 0; }
     virtual void close() noexcept = 0;
 };
 
@@ -197,6 +198,7 @@ public:
         return false;
     }
     virtual std::vector<StreamData> take_received_streams() = 0;
+    virtual uint64_t rtt_ms() const noexcept { return 0; }
     virtual void close() noexcept = 0;
 };
 

@@ -67,10 +67,15 @@ namespace yuan::net::quic
 
         static void request_udp_send_buffer(const UdpSocket &socket)
         {
-            // Absorb short bursts; the OS can cap the size below this request.
-            if (!socket::set_send_buffer_size(socket.native_handle(), 1024 * 1024)) {
+            // Absorb high-BDP bursts; the OS can cap the size below this request.
+            if (!socket::set_send_buffer_size(socket.native_handle(), 4 * 1024 * 1024)) {
                 const int error = platform::GetLastNativeError();
                 LOG_DEBUG("[quic] could not enlarge UDP send buffer: error={} ({})",
+                          error, platform::DescribeNativeError(error));
+            }
+            if (!socket::set_recv_buffer_size(socket.native_handle(), 4 * 1024 * 1024)) {
+                const int error = platform::GetLastNativeError();
+                LOG_DEBUG("[quic] could not enlarge UDP recv buffer: error={} ({})",
                           error, platform::DescribeNativeError(error));
             }
         }
@@ -177,9 +182,9 @@ namespace yuan::net::quic
         }
 
         // An idle direct path remains usable through NAT while the peer is
-        // reachable, and stops accepting new streams if the path goes dark.
-        static constexpr auto p2p_idle_timeout = 15 * NGTCP2_SECONDS;
-        static constexpr auto p2p_keep_alive = 3 * NGTCP2_SECONDS;
+        // reachable, and detects hard peer crashes/exits promptly.
+        static constexpr auto p2p_idle_timeout = 6 * NGTCP2_SECONDS;
+        static constexpr auto p2p_keep_alive = 1500 * NGTCP2_MILLISECONDS;
 
 #if YUAN_QUIC_HAS_OPENSSL_BACKEND
         static void rand_cb(uint8_t *dest, size_t len, const ngtcp2_rand_ctx *)
@@ -296,6 +301,7 @@ namespace yuan::net::quic
             std::unique_lock<std::mutex> lock;
             if (send_mutex)
                 lock = std::unique_lock(*send_mutex);
+            socket->send_to(peer, packet.data(), static_cast<std::size_t>(written));
             socket->send_to(peer, packet.data(), static_cast<std::size_t>(written));
         }
 
@@ -593,6 +599,7 @@ namespace yuan::net::quic
         int native_handle() const noexcept override;
         ConnectionPhase connection_phase() const noexcept override;
         bool tls_session_ready() const noexcept override;
+        uint64_t rtt_ms() const noexcept override;
         void close() noexcept override;
 
     private:
@@ -715,6 +722,7 @@ namespace yuan::net::quic
         bool half_close_stream(int64_t stream_id, std::string *error) override;
         bool reset_stream(int64_t stream_id, uint64_t app_error_code, std::string *error) override;
         std::vector<StreamData> take_received_streams() override;
+        uint64_t rtt_ms() const noexcept override;
         void close() noexcept override;
 
     private:

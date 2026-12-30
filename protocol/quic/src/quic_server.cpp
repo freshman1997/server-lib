@@ -643,9 +643,25 @@ namespace yuan::net::quic
             QuicUtils::notify_shutdown(conn_, socket_, remote_address_, send_mutex_);
     }
 
+    uint64_t MultiServerConnection::rtt_ms() const noexcept
+    {
+        std::lock_guard lock(mutex_);
+        if (closed_ || !conn_ || !ngtcp2_conn_get_handshake_completed2(conn_))
+            return 0;
+        ngtcp2_conn_info cinfo{};
+        ngtcp2_conn_get_conn_info2(conn_, &cinfo);
+        const auto rtt_ns = cinfo.smoothed_rtt ? cinfo.smoothed_rtt : cinfo.latest_rtt;
+        if (!rtt_ns)
+            return 0;
+        const uint64_t ms = rtt_ns / NGTCP2_MILLISECONDS;
+        return ms > 0 ? ms : 1;
+    }
+
     void MultiServerConnection::close() noexcept
     {
         std::lock_guard lock(mutex_);
+        if (!closed_)
+            QuicUtils::notify_shutdown(conn_, socket_, remote_address_, send_mutex_);
         closed_ = true;
         if (conn_)
             ngtcp2_conn_del(conn_);
@@ -735,6 +751,16 @@ namespace yuan::net::quic
             if (error)
                 *error = "invalid external QUIC UDP socket";
             return false;
+        }
+        if (socket_ && socket_ != socket) {
+            std::unordered_map<uint64_t, std::shared_ptr<MultiServerConnection>> old_conns;
+            {
+                std::lock_guard lock(map_mutex_);
+                old_conns.swap(connections_);
+                cid_to_conn_id_.clear();
+            }
+            for (auto &[_, conn] : old_conns)
+                conn->close();
         }
         socket_ = socket;
         local_port_ = socket_->local_port();
@@ -863,7 +889,7 @@ namespace yuan::net::quic
         }
 
         bool any_received = false;
-        constexpr int kMaxPacketsPerPoll = 64;
+        constexpr int kMaxPacketsPerPoll = 256;
         for (int i = 0; !options_.external_receive && i < kMaxPacketsPerPoll; ++i) {
             const int received = measure<TimingStage::udp_recv>([&] {
                 return socket_->receive(receive_datagram_, 64 * 1024);

@@ -224,7 +224,7 @@ namespace yuan::net::quic
         // buffer. Truncating a UDP datagram leaves an authenticated packet
         // undecodable and surfaces as ngtcp2 ERR_CRYPTO under long-flow load.
 #if YUAN_QUIC_BACKEND_READY
-        constexpr int kMaxPacketsPerPoll = 64;
+        constexpr int kMaxPacketsPerPoll = 256;
         InetAddress peer;
         InetAddress last_peer;
         bool any_received = false;
@@ -563,6 +563,23 @@ namespace yuan::net::quic
         return tls_ready_;
     }
 
+    uint64_t ClientTransport::rtt_ms() const noexcept
+    {
+#if YUAN_QUIC_BACKEND_READY
+        if (!conn_ || !ngtcp2_conn_get_handshake_completed2(conn_))
+            return 0;
+        ngtcp2_conn_info cinfo{};
+        ngtcp2_conn_get_conn_info2(conn_, &cinfo);
+        const auto rtt_ns = cinfo.smoothed_rtt ? cinfo.smoothed_rtt : cinfo.latest_rtt;
+        if (!rtt_ns)
+            return 0;
+        const uint64_t ms = rtt_ns / NGTCP2_MILLISECONDS;
+        return ms > 0 ? ms : 1;
+#else
+        return 0;
+#endif
+    }
+
     void ClientTransport::notify_shutdown() noexcept
     {
 #if YUAN_QUIC_BACKEND_READY
@@ -572,6 +589,9 @@ namespace yuan::net::quic
 
     void ClientTransport::close() noexcept
     {
+#if YUAN_QUIC_BACKEND_READY
+        QuicUtils::notify_shutdown(conn_, socket_, remote_address_);
+#endif
         socket_ = nullptr;
         owned_socket_.reset();
         local_port_ = 0;
